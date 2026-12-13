@@ -37,6 +37,8 @@ select{width:100%;margin:4px 0 10px;padding:10px;border-radius:10px;border:1px s
 .chk input{width:20px;height:20px;accent-color:var(--gold)}
 .hint{font-size:.85rem;color:var(--mu);margin:6px 0}
 .warn{color:var(--gold)}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 10px}
+.chips button{padding:7px 14px;font-size:.9rem}
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 </style>
 </head>
@@ -56,6 +58,7 @@ select{width:100%;margin:4px 0 10px;padding:10px;border-radius:10px;border:1px s
 
 <section>
 <h2>Thiết bị</h2>
+<button id="ask" hidden>Hiện danh sách thiết bị (cần cho phép micro)</button>
 <label class="hint" for="inSel">Micro</label><select id="inSel"></select>
 <div id="outBox"><label class="hint" for="outSel">Loa hoặc tai nghe</label><select id="outSel"></select></div>
 <label class="chk"><input type="checkbox" id="aec"> Đang dùng loa ngoài: bật khử vang của trình duyệt</label>
@@ -67,7 +70,10 @@ select{width:100%;margin:4px 0 10px;padding:10px;border-radius:10px;border:1px s
 
 <section>
 <h2>Echo và reverb</h2>
-<div id="fx"></div>
+<div class="chips" id="presets"></div>
+<div id="fxs"></div>
+<label class="chk"><input type="checkbox" id="adv"> Chỉnh nâng cao</label>
+<div id="fx" hidden></div>
 </section>
 
 <section>
@@ -158,21 +164,40 @@ return true}}
 registerProcessor('tuner',T);`;
 
 /* ---------- Giao diện ---------- */
+const S={};
+function setP(k,v){
+  P[k]=v;const s=S[k];if(s){s[0].value=v;s[1].textContent=s[2](v)}
+  k==='size'?(A&&swapIR()):apply();
+}
 function sl(box,key,label,min,max,step,fmt,evt='input'){
   const d=document.createElement('label');d.className='sl';
   d.innerHTML='<span>'+label+'<b></b></span><input type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+P[key]+'">';
   const i=d.querySelector('input'),b=d.querySelector('b');b.textContent=fmt(P[key]);
-  i.addEventListener(evt,()=>{P[key]=+i.value;b.textContent=fmt(P[key]);key==='size'&&A?swapIR():apply()});
+  S[key]=[i,b,fmt];
+  i.addEventListener(evt,()=>setP(key,+i.value));
   $(box).append(d);
 }
 const pc=v=>Math.round(v*100)+'%';
-sl('#fx','mic','Âm lượng mic',0,2,.01,pc);
-sl('#fx','master','Âm lượng tổng',0,1.5,.01,pc);
-sl('#fx','echo','Echo: độ đậm',0,1,.01,pc);
-sl('#fx','time','Echo: khoảng cách',60,800,10,v=>v+' ms');
-sl('#fx','fb','Echo: số lần lặp',0,.8,.01,pc);
-sl('#fx','rev','Reverb: độ đậm',0,1,.01,pc);
-sl('#fx','size','Reverb: độ vang',.4,4,.1,v=>v.toFixed(1)+' s','change');
+sl('#fxs','mic','Âm lượng mic',0,2,.01,pc);
+sl('#fxs','master','Âm lượng tổng',0,1.5,.01,pc);
+sl('#fxs','echo','Echo (tiếng vọng lặp lại)',0,1,.01,pc);
+sl('#fxs','rev','Reverb (tiếng vang như phòng lớn)',0,1,.01,pc);
+sl('#fx','time','Echo: khoảng cách giữa các lần vọng',60,800,10,v=>v+' ms');
+sl('#fx','fb','Echo: số lần lặp lại',0,.8,.01,pc);
+sl('#fx','size','Reverb: độ rộng của phòng',.4,4,.1,v=>v.toFixed(1)+' s','change');
+const PRESETS={
+  'Tắt hiệu ứng':{echo:0,rev:0},
+  'Phòng karaoke':{echo:.25,time:260,fb:.3,rev:.35,size:1.8},
+  'Phòng tắm':{echo:.1,time:90,fb:.25,rev:.55,size:.9},
+  'Sân khấu':{echo:.3,time:340,fb:.4,rev:.45,size:2.6},
+  'Hội trường':{echo:.15,time:400,fb:.3,rev:.6,size:3.5}
+};
+Object.keys(PRESETS).forEach(n=>{
+  const b=document.createElement('button');b.textContent=n;
+  b.onclick=()=>Object.entries(PRESETS[n]).forEach(([k,v])=>setP(k,v));
+  $('#presets').append(b);
+});
+$('#adv').onchange=e=>{$('#fx').hidden=!e.target.checked};
 sl('#tn','amt','Độ mạnh',0,1,.01,pc);
 sl('#tn','spd','Tốc độ bắt nốt (cao là giọng robot)',0,100,1,v=>v);
 sl('#gt','gateDb','Ngưỡng cổng nhiễu',-80,-25,1,v=>v+' dB');
@@ -190,6 +215,12 @@ if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){
   $('#tab').hidden=true;$('#follow').parentElement.hidden=true;
   $('#keyOut').textContent='Trình duyệt này không hỗ trợ bắt âm thanh từ tab. Bạn vẫn có thể tự chọn tone ở trên.';
 }
+$('#ask').onclick=async()=>{
+  try{const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop());await devices()}
+  catch(e){alert('Chưa được cấp quyền micro: '+e.message)}
+};
+if(navigator.mediaDevices)navigator.mediaDevices.ondevicechange=()=>devices().catch(()=>{});
+devices().catch(()=>{});
 $('#go').onclick=()=>A?stop():start();
 $('#clr').onclick=()=>{if(!A)return;A.notch.forEach(n=>n.gain.value=0);notched=[];$('#howlOut').textContent='Bộ giới hạn âm lượng (không thêm độ trễ) luôn bật. Chưa phát hiện hú.'};
 
@@ -208,9 +239,14 @@ function makeIR(sec){
     for(let i=0;i<n;i++){const t=i/n;lp+=((Math.random()*2-1)-lp)*(.6-.45*t);d[i]=lp*Math.pow(1-t,3.5)*Math.min(1,i/(sr*.012))*.5}}
   return b;
 }
+let irT;
 function swapIR(){
-  A.rw.gain.cancelScheduledValues(ctx.currentTime);A.rw.gain.setTargetAtTime(0,ctx.currentTime,.01);
-  setTimeout(()=>{if(A){A.conv.buffer=makeIR(P.size);apply()}},80);
+  clearTimeout(irT);
+  irT=setTimeout(()=>{
+    if(!A)return;
+    A.rw.gain.cancelScheduledValues(ctx.currentTime);A.rw.gain.setTargetAtTime(0,ctx.currentTime,.01);
+    setTimeout(()=>{if(A){A.conv.buffer=makeIR(P.size);apply()}},80);
+  },150);
 }
 function apply(){
   if(!A)return;
@@ -227,10 +263,17 @@ async function setMic(){
   A.inLat=stream.getAudioTracks()[0].getSettings().latency||0;
 }
 async function devices(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.enumerateDevices)return;
   const l=await navigator.mediaDevices.enumerateDevices();
-  const fill=(sel,kind)=>{sel.innerHTML='';l.filter(d=>d.kind===kind).forEach((d,i)=>sel.add(new Option(d.label||kind+' '+(i+1),d.deviceId)))};
+  const fill=(sel,kind)=>{
+    const old=sel.value;sel.innerHTML='';sel.add(new Option('Mặc định của hệ thống',''));
+    l.filter(d=>d.kind===kind&&d.deviceId&&d.deviceId!=='default'&&d.deviceId!=='communications')
+     .forEach((d,i)=>sel.add(new Option(d.label||kind+' '+(i+1),d.deviceId)));
+    sel.value=[...sel.options].some(o=>o.value===old)?old:'';
+  };
   fill($('#inSel'),'audioinput');fill($('#outSel'),'audiooutput');
-  const cur=stream.getAudioTracks()[0].getSettings().deviceId;if(cur)$('#inSel').value=cur;
+  $('#ask').hidden=l.some(d=>d.kind==='audioinput'&&d.label);
+  if(stream){const cur=stream.getAudioTracks()[0].getSettings().deviceId;if(cur&&[...$('#inSel').options].some(o=>o.value===cur))$('#inSel').value=cur}
 }
 async function start(){
   const go=$('#go');go.disabled=true;
@@ -257,7 +300,9 @@ async function start(){
     link(A.mic,A.conv,A.rw,A.comp);
     link(A.comp,A.duck,A.master,A.clip,A.post,ctx.destination);
     A.tuner.port.onmessage=e=>e.data.lat!==undefined?measDone(e.data.lat):showNote(e.data);
-    await setMic();await devices();apply();
+    await setMic();await devices();
+    if(ctx.setSinkId&&$('#outSel').value)ctx.setSinkId($('#outSel').value).catch(()=>{});
+    apply();
     timers.push(ticker(40,tick),ticker(1000,slow));slow();
     go.textContent='Dừng';go.classList.add('on');$('#tab').disabled=false;
   }catch(err){
