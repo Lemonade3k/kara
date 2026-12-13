@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Karaoke Mic: echo, reverb, auto-tune, chống hú</title>
+<meta name="description" content="Hát karaoke ngay trên trình duyệt: nghe lại giọng hát với echo, reverb, auto-tune, tự bắt tone nhạc và chống hú.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700;9..144,900&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#2a0d1c;--pn:#371426;--tx:#fff1dc;--mu:#d9b9a8;--gold:#f5b942;--teal:#5fd1c4;--ln:#f5b9423a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:680px;margin:0 auto;padding:24px 18px 56px}
+h1{font:900 clamp(2.4rem,9vw,3.6rem)/1 Fraunces,Georgia,serif;margin:0 0 6px;letter-spacing:-.01em}
+.sub{color:var(--mu);margin:0 0 22px;max-width:46ch}
+section{border-top:1px solid var(--ln);padding:18px 0}
+h2{font:700 1.25rem/1.2 Fraunces,Georgia,serif;margin:0 0 12px;color:var(--gold)}
+button{font:inherit;color:var(--tx);border:1px solid var(--gold);background:transparent;border-radius:999px;padding:9px 18px;cursor:pointer}
+button:hover:not(:disabled){background:#f5b94222}
+button:disabled{opacity:.4;cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+#go{width:100%;padding:18px;font:700 1.2rem Fraunces,Georgia,serif;background:var(--gold);color:#2a0d1c;border-radius:14px}
+#go:hover:not(:disabled){background:#ffc95e}
+#go.on{background:transparent;color:var(--tx)}
+.row{display:flex;gap:12px;align-items:center;margin-top:14px}
+.meter{flex:1;height:8px;border-radius:8px;background:#ffffff1c;overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:var(--teal)}
+#note{font:900 3rem/1.1 Fraunces,Georgia,serif;text-align:center;margin-top:14px;min-height:4.4rem}
+#note small{display:block;font:400 .85rem system-ui,sans-serif;color:var(--mu)}
+.sl{display:block;margin:12px 0}
+.sl span{display:flex;justify-content:space-between;color:var(--mu);font-size:.92rem}
+.sl b{color:var(--tx);font-weight:600}
+input[type=range]{width:100%;accent-color:var(--gold)}
+select{width:100%;margin:4px 0 10px;padding:10px;border-radius:10px;border:1px solid var(--ln);background:var(--pn);color:var(--tx);font:inherit}
+.chk{display:flex;gap:10px;align-items:center;margin:10px 0}
+.chk input{width:20px;height:20px;accent-color:var(--gold)}
+.hint{font-size:.85rem;color:var(--mu);margin:6px 0}
+.warn{color:var(--gold)}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Karaoke Mic</h1>
+<p class="sub">Nghe lại giọng hát của bạn với echo, reverb và auto-tune. Âm thanh được xử lý ngay trên máy, không gửi đi đâu.</p>
+</header>
+
+<section>
+<button id="go">Bắt đầu hát</button>
+<div class="row"><span id="lat" class="hint" style="margin:0">Độ trễ: chưa chạy</span><div class="meter"><i id="mt"></i></div></div>
+<div id="note">–<small>Nốt đang hát</small></div>
+<p id="tip" class="hint warn" hidden></p>
+</section>
+
+<section>
+<h2>Thiết bị</h2>
+<label class="hint" for="inSel">Micro</label><select id="inSel"></select>
+<div id="outBox"><label class="hint" for="outSel">Loa hoặc tai nghe</label><select id="outSel"></select></div>
+<label class="chk"><input type="checkbox" id="aec"> Đang dùng loa ngoài: bật khử vang của trình duyệt</label>
+<label class="hint" for="buf">Bộ đệm âm thanh</label><select id="buf"><option value="i">Thấp (ổn định)</option><option value="0">Nhỏ nhất (trễ thấp hơn, dễ bị rè)</option></select>
+<button id="meas">Đo độ trễ thật</button>
+<p id="measOut" class="hint">Hạ âm lượng tai nghe, áp micro sát loa tai nghe rồi bấm. Trang sẽ phát 5 tiếng tạch ngắn.</p>
+<p class="hint">Tai nghe có dây cho độ trễ thấp nhất. Bluetooth thường trễ 150 đến 300 ms.</p>
+</section>
+
+<section>
+<h2>Echo và reverb</h2>
+<div id="fx"></div>
+</section>
+
+<section>
+<h2>Auto-tune</h2>
+<label class="chk"><input type="checkbox" id="tune"> Bật auto-tune (thêm khoảng 5 đến 10 ms trễ)</label>
+<label class="chk"><input type="checkbox" id="lowlat"> Auto-tune trễ thấp (nhanh gấp đôi, âm hơi thô hơn)</label>
+<div class="g2">
+<div><label class="hint" for="root">Tone</label><select id="root"></select></div>
+<div><label class="hint" for="scale">Thang âm</label><select id="scale">
+<option value="maj">Trưởng</option><option value="min">Thứ</option><option value="pen">Ngũ cung trưởng</option><option value="chr">Mọi nốt (kiểu robot)</option></select></div>
+</div>
+<div id="tn"></div>
+<button id="tab" disabled>Bắt tone từ tab nhạc</button>
+<label class="chk"><input type="checkbox" id="follow" checked> Tự đặt tone theo nhạc</label>
+<p id="keyOut" class="hint">Bấm nút trên, chọn tab đang phát nhạc và tích "Chia sẻ âm thanh của tab". Chỉ chạy trên Chrome hoặc Edge máy tính.</p>
+</section>
+
+<section>
+<h2>Chống hú</h2>
+<label class="chk"><input type="checkbox" id="howl" checked> Tự động chặn tần số hú</label>
+<label class="chk"><input type="checkbox" id="gate"> Cổng nhiễu: tắt mic khi bạn không hát</label>
+<div id="gt"></div>
+<p id="howlOut" class="hint">Bộ giới hạn âm lượng (không thêm độ trễ) luôn bật. Chưa phát hiện hú.</p>
+<button id="clr">Xóa bộ lọc hú</button>
+</section>
+</main>
+
+<script>
+const NOTES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const MASKS={maj:[1,0,1,0,1,1,0,1,0,1,0,1],min:[1,0,1,1,0,1,0,1,1,0,1,0],pen:[1,0,1,0,1,0,0,1,0,1,0,0],chr:[1,1,1,1,1,1,1,1,1,1,1,1]};
+const KMAJ=[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88];
+const KMIN=[6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
+const P={mic:1,master:1,echo:.25,time:280,fb:.35,rev:.3,size:1.8,amt:1,spd:60,root:0,scale:'maj',tune:false,gateDb:-55};
+const $=s=>document.querySelector(s);
+const stopT=t=>t&&(t.terminate?t.terminate():clearInterval(t));
+function ticker(ms,fn){
+  try{const w=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),'+ms+')'],{type:'text/javascript'})));w.onmessage=fn;return w}
+  catch(e){return setInterval(fn,ms)}
+}
+let ctx,A,stream,ds,timers=[],keyT,chroma=new Float32Array(12),notched=[],slot=0;
+
+/* Auto-tune: dò cao độ (NSDF) + dịch cao độ bằng hai đường trễ xoay vòng. */
+const WORKLET=`
+class T extends AudioWorkletProcessor{
+constructor(){super();this.N=8192;this.b=new Float32Array(this.N);this.w=0;this.W=1024;this.p=0;this.r=1;this.t=1;
+this.on=false;this.root=0;this.mask=[1,1,1,1,1,1,1,1,1,1,1,1];this.speed=.2;this.amt=1;
+this.k=0;this.c=0;this.x=new Float32Array(800);this.ns=new Float32Array(1000);this.e=0;this.lo=50;this.hi=600;
+this.m=null;this.meas=false;
+this.port.onmessage=e=>Object.assign(this,e.data)}
+rd(d){const q=this.w-d,i=Math.floor(q),f=q-i,M=this.N-1;return this.b[(i+this.N)&M]*(1-f)+this.b[(i+1+this.N)&M]*f}
+mz(v){const m=this.m,sr=sampleRate,S0=Math.floor(sr*.15),G=Math.floor(sr*.45),B=Math.floor(sr*.003),n=m.n++;
+if(n<S0){m.noise=Math.max(m.noise,Math.abs(v));return 0}
+if(n===S0)m.thr=Math.max(.02,m.noise*6);
+const t=Math.floor((n-S0)/G),k=(n-S0)%G;
+if(t>=5){const r=m.r.sort((a,b)=>a-b);this.m=null;this.port.postMessage({lat:r.length>=3?r[r.length>>1]:null});return 0}
+if(k===0)m.f=false;
+if(!m.f&&Math.abs(v)>m.thr){m.f=true;m.r.push(k*1000/sr)}
+return k<B?.6*Math.sin(Math.PI*k/B)**2*Math.sin(2*Math.PI*2000*k/sr):0}
+step(){const X=800,M=this.N-1;
+if(this.k===0){let e=0;for(let i=0;i<X;i++){const v=this.b[(this.w-X+i+this.N)&M];this.x[i]=v;e+=v*v}
+this.e=Math.sqrt(e/X);this.lo=Math.floor(sampleRate/900);this.hi=Math.min(Math.floor(sampleRate/70),X-120)}
+if(this.e>=.008){const x=this.x,ns=this.ns,span=this.hi-this.lo+3,ch=Math.ceil(span/8),a=this.lo-1+this.k*ch,z=Math.min(a+ch,this.hi+2);
+for(let l=a;l<z;l++){let r=0,m=0;for(let i=0;i<X-l;i++){r+=x[i]*x[i+l];m+=x[i]*x[i]+x[i+l]*x[i+l]}ns[l]=m>0?2*r/m:0}}
+if(++this.k>=8){this.k=0;this.fin()}}
+fin(){let L=0,mx=0;const ns=this.ns,lo=this.lo,hi=this.hi;
+if(this.e>=.008){for(let l=lo;l<=hi;l++)if(ns[l]>mx)mx=ns[l];
+if(mx>.6)for(let l=lo;l<=hi;l++)if(ns[l]>.9*mx&&ns[l]>=ns[l-1]&&ns[l]>=ns[l+1]){L=l;break}}
+let m=0,s=0;
+if(L){const a=ns[L-1],c=ns[L+1],d=ns[L],q=a-2*d+c,lag=L+(q?(a-c)/(2*q):0);m=69+12*Math.log2(sampleRate/lag/440);
+let bd=99;s=Math.round(m);
+for(let k=Math.floor(m)-1;k<=Math.ceil(m)+1;k++)if(this.mask[((k-this.root)%12+12)%12]){const dd=Math.abs(k-m);if(dd<bd){bd=dd;s=k}}
+if(this.ls!==undefined&&this.mask[((this.ls-this.root)%12+12)%12]&&Math.abs(this.ls-m)<=bd+.25)s=this.ls;
+this.ls=s;
+this.t=Math.pow(2,this.amt*(s-m)/12)}else{this.t=1;this.ls=undefined}
+if(++this.c%3===0)this.port.postMessage({midi:m,snap:s})}
+process(I,O){const x=I[0]&&I[0][0],y=O[0][0];if(!x)return true;
+if(this.meas){this.meas=false;this.m={n:0,noise:0,thr:0,r:[],f:false}}
+this.step();
+this.r=this.on?this.r+(this.t-this.r)*this.speed:1;
+let rate=1-this.r;if(Math.abs(rate)<.003)rate=rate<0?-.003:.003;
+for(let n=0;n<128;n++){this.b[this.w]=x[n];this.w=(this.w+1)&(this.N-1);
+if(this.m){y[n]=this.mz(x[n]);continue}
+if(!this.on){y[n]=x[n];continue}
+this.p+=rate/this.W;this.p-=Math.floor(this.p);
+const q=(this.p+.5)%1,g=Math.sin(Math.PI*this.p)**2;
+y[n]=g*this.rd(this.p*this.W+2)+(1-g)*this.rd(q*this.W+2)}
+return true}}
+registerProcessor('tuner',T);`;
+
+/* ---------- Giao diện ---------- */
+function sl(box,key,label,min,max,step,fmt,evt='input'){
+  const d=document.createElement('label');d.className='sl';
+  d.innerHTML='<span>'+label+'<b></b></span><input type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+P[key]+'">';
+  const i=d.querySelector('input'),b=d.querySelector('b');b.textContent=fmt(P[key]);
+  i.addEventListener(evt,()=>{P[key]=+i.value;b.textContent=fmt(P[key]);key==='size'&&A?swapIR():apply()});
+  $(box).append(d);
+}
+const pc=v=>Math.round(v*100)+'%';
+sl('#fx','mic','Âm lượng mic',0,2,.01,pc);
+sl('#fx','master','Âm lượng tổng',0,1.5,.01,pc);
+sl('#fx','echo','Echo: độ đậm',0,1,.01,pc);
+sl('#fx','time','Echo: khoảng cách',60,800,10,v=>v+' ms');
+sl('#fx','fb','Echo: số lần lặp',0,.8,.01,pc);
+sl('#fx','rev','Reverb: độ đậm',0,1,.01,pc);
+sl('#fx','size','Reverb: độ vang',.4,4,.1,v=>v.toFixed(1)+' s','change');
+sl('#tn','amt','Độ mạnh',0,1,.01,pc);
+sl('#tn','spd','Tốc độ bắt nốt (cao là giọng robot)',0,100,1,v=>v);
+sl('#gt','gateDb','Ngưỡng cổng nhiễu',-80,-25,1,v=>v+' dB');
+NOTES.forEach((n,i)=>$('#root').add(new Option(n,i)));
+$('#root').onchange=e=>{P.root=+e.target.value;apply()};
+$('#scale').onchange=e=>{P.scale=e.target.value;apply()};
+$('#tune').onchange=e=>{P.tune=e.target.checked;apply()};
+$('#lowlat').onchange=apply;
+$('#buf').onchange=()=>{if(A){stop();start()}};
+$('#inSel').onchange=()=>A&&setMic();
+$('#aec').onchange=()=>A&&setMic();
+$('#outSel').onchange=e=>ctx&&ctx.setSinkId&&ctx.setSinkId(e.target.value).catch(()=>{});
+if(!('setSinkId' in AudioContext.prototype))$('#outBox').hidden=true;
+if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){
+  $('#tab').hidden=true;$('#follow').parentElement.hidden=true;
+  $('#keyOut').textContent='Trình duyệt này không hỗ trợ bắt âm thanh từ tab. Bạn vẫn có thể tự chọn tone ở trên.';
+}
+$('#go').onclick=()=>A?stop():start();
+$('#clr').onclick=()=>{if(!A)return;A.notch.forEach(n=>n.gain.value=0);notched=[];$('#howlOut').textContent='Bộ giới hạn âm lượng (không thêm độ trễ) luôn bật. Chưa phát hiện hú.'};
+
+const nn=m=>NOTES[((Math.round(m)%12)+12)%12]+(Math.floor(Math.round(m)/12)-1);
+function showNote(d){
+  const el=$('#note');
+  if(!d.midi){el.innerHTML='–<small>Nốt đang hát</small>';return}
+  const c=Math.round((d.midi-Math.round(d.midi))*100);
+  el.innerHTML=nn(d.midi)+'<small>'+(c>0?'+':'')+c+' cent'+(P.tune?', chỉnh về '+nn(d.snap):'')+'</small>';
+}
+
+/* ---------- Âm thanh ---------- */
+function makeIR(sec){
+  const sr=ctx.sampleRate,n=Math.floor(sr*sec),b=ctx.createBuffer(2,n,sr);
+  for(let c=0;c<2;c++){const d=b.getChannelData(c);let lp=0;
+    for(let i=0;i<n;i++){const t=i/n;lp+=((Math.random()*2-1)-lp)*(.6-.45*t);d[i]=lp*Math.pow(1-t,3.5)*Math.min(1,i/(sr*.012))*.5}}
+  return b;
+}
+function swapIR(){
+  A.rw.gain.cancelScheduledValues(ctx.currentTime);A.rw.gain.setTargetAtTime(0,ctx.currentTime,.01);
+  setTimeout(()=>{if(A){A.conv.buffer=makeIR(P.size);apply()}},80);
+}
+function apply(){
+  if(!A)return;
+  const t=ctx.currentTime,s=(p,v)=>p.setTargetAtTime(v,t,.02);
+  s(A.mic.gain,P.mic);s(A.master.gain,P.master);s(A.ew.gain,P.echo);s(A.delay.delayTime,P.time/1000);s(A.fb.gain,P.fb);s(A.rw.gain,P.rev);
+  A.tuner.port.postMessage({on:P.tune,root:P.root,mask:MASKS[P.scale],speed:.01*Math.pow(60,P.spd/100),amt:P.amt,W:$('#lowlat').checked?512:1024});
+}
+async function setMic(){
+  stream&&stream.getTracks().forEach(t=>t.stop());
+  const id=$('#inSel').value;
+  stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined,echoCancellation:$('#aec').checked,noiseSuppression:false,autoGainControl:false,channelCount:1,latency:{ideal:0}}});
+  A.src&&A.src.disconnect();
+  A.src=ctx.createMediaStreamSource(stream);A.src.connect(A.hp);
+  A.inLat=stream.getAudioTracks()[0].getSettings().latency||0;
+}
+async function devices(){
+  const l=await navigator.mediaDevices.enumerateDevices();
+  const fill=(sel,kind)=>{sel.innerHTML='';l.filter(d=>d.kind===kind).forEach((d,i)=>sel.add(new Option(d.label||kind+' '+(i+1),d.deviceId)))};
+  fill($('#inSel'),'audioinput');fill($('#outSel'),'audiooutput');
+  const cur=stream.getAudioTracks()[0].getSettings().deviceId;if(cur)$('#inSel').value=cur;
+}
+async function start(){
+  const go=$('#go');go.disabled=true;
+  try{
+    ctx=new AudioContext({latencyHint:$('#buf').value==='0'?0:'interactive'});await ctx.resume();
+    ctx.onstatechange=()=>{ctx&&ctx.state==='suspended'&&ctx.resume()};
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET],{type:'text/javascript'})));
+    const f=(type,fr,q=1,g=0)=>{const b=ctx.createBiquadFilter();b.type=type;b.frequency.value=fr;b.Q.value=q;b.gain.value=g;return b};
+    const g=(v=1)=>{const x=ctx.createGain();x.gain.value=v;return x};
+    A={hp:f('highpass',90,.7),notch:Array.from({length:8},()=>f('peaking',1000,25,0)),gate:g(),an:ctx.createAnalyser(),lvl:ctx.createAnalyser(),
+      tuner:new AudioWorkletNode(ctx,'tuner',{channelCount:1,channelCountMode:'explicit',outputChannelCount:[1]}),
+      mic:g(),dry:g(),delay:ctx.createDelay(2),fb:g(0),elp:f('lowpass',3500),ew:g(0),conv:ctx.createConvolver(),rw:g(0),
+      comp:g(.5),clip:ctx.createWaveShaper(),post:g(2),duck:g(),master:g()};
+    A.an.fftSize=4096;A.an.smoothingTimeConstant=0;A.lvl.fftSize=512;
+    const cv=new Float32Array(4097);
+    for(let i=0;i<4097;i++){const x=i/2048-1,a=Math.abs(x);cv[i]=Math.sign(x)*(a<.35?a:.35+.15*Math.tanh((a-.35)/.15))}
+    A.clip.curve=cv;A.clip.oversample='none';
+    A.conv.buffer=makeIR(P.size);
+    const link=(...n)=>n.reduce((a,b)=>(a.connect(b),b));
+    link(A.hp,...A.notch,A.gate,A.tuner,A.mic);
+    A.notch[7].connect(A.an);A.notch[7].connect(A.lvl);
+    A.mic.connect(A.dry).connect(A.comp);
+    link(A.mic,A.delay,A.elp,A.ew,A.comp);A.elp.connect(A.fb).connect(A.delay);
+    link(A.mic,A.conv,A.rw,A.comp);
+    link(A.comp,A.duck,A.master,A.clip,A.post,ctx.destination);
+    A.tuner.port.onmessage=e=>e.data.lat!==undefined?measDone(e.data.lat):showNote(e.data);
+    await setMic();await devices();apply();
+    timers.push(ticker(40,tick),ticker(1000,slow));slow();
+    go.textContent='Dừng';go.classList.add('on');$('#tab').disabled=false;
+  }catch(err){
+    stop();alert('Không mở được micro hoặc bộ xử lý âm thanh: '+err.message);
+  }finally{go.disabled=false}
+}
+function stop(){
+  timers.forEach(stopT);timers=[];stopT(keyT);
+  stream&&stream.getTracks().forEach(t=>t.stop());ds&&ds.getTracks().forEach(t=>t.stop());
+  ctx&&ctx.close();A=ctx=stream=ds=null;
+  $('#go').textContent='Bắt đầu hát';$('#go').classList.remove('on');$('#tab').disabled=true;
+  $('#mt').style.width='0';$('#lat').textContent='Độ trễ: chưa chạy';$('#tip').hidden=true;showNote({midi:0});
+}
+function slow(){
+  if(!A)return;
+  const l=(ctx.baseLatency||0)+(ctx.outputLatency||0)+(A.inLat||0)+(P.tune?($('#lowlat').checked?.0055:.011):0);
+  $('#lat').textContent='Độ trễ ước tính khoảng '+Math.round(l*1000)+' ms';
+  const lab=[$('#inSel'),$('#outSel')].map(s=>s.selectedOptions[0]?.text||'').join(' ');
+  const bt=/bluetooth|airpod|buds|hands-?free|wireless/i.test(lab);
+  const sr=stream&&stream.getAudioTracks()[0].getSettings().sampleRate,m=[];
+  if(bt)m.push('Thiết bị Bluetooth có thể trễ thêm 150 đến 300 ms. Hãy thử tai nghe có dây.');
+  if(sr&&sr!==ctx.sampleRate)m.push('Micro chạy '+sr+' Hz còn trang chạy '+ctx.sampleRate+' Hz nên trình duyệt phải đổi tần số và thêm trễ. Hãy đặt cả micro và loa về cùng 48000 Hz trong cài đặt âm thanh của Windows.');
+  const tip=$('#tip');tip.hidden=!m.length;tip.textContent=m.join(' ');
+}
+
+/* ---------- Chống hú + cổng nhiễu + đo mức ---------- */
+const fd=new Float32Array(2048),td=new Float32Array(512);
+let hb=-9,hc=0,h0=0,measuring=false;
+$('#meas').onclick=()=>{
+  if(!A){$('#measOut').textContent='Bấm "Bắt đầu hát" trước.';return}
+  measuring=true;$('#meas').disabled=true;
+  $('#measOut').textContent='Đang đo, khoảng 3 giây...';
+  const t=ctx.currentTime;
+  [A.ew,A.rw].forEach(n=>{n.gain.cancelScheduledValues(t);n.gain.value=0});
+  A.tuner.port.postMessage({meas:true});
+  setTimeout(()=>measuring&&measDone(null),5000);
+};
+function measDone(ms){
+  measuring=false;$('#meas').disabled=false;if(A)apply();
+  $('#measOut').textContent=ms==null
+    ?'Không nghe thấy tiếng tạch. Áp micro sát loa tai nghe, tăng âm lượng một chút rồi đo lại.'
+    :'Độ trễ thật (mic, tai nghe và trình duyệt): '+Math.round(ms)+' ms. '+(ms<25?'Rất tốt.':ms<40?'Ổn để hát.':ms<60?'Hơi trễ, nên thử bộ đệm nhỏ nhất.':'Trễ nhiều, xem lại thiết bị và cài đặt âm thanh.');
+}
+function tick(){
+  if(!A)return;
+  A.lvl.getFloatTimeDomainData(td);
+  let s=0;for(const v of td)s+=v*v;
+  const db=20*Math.log10(Math.sqrt(s/td.length)+1e-9);
+  $('#mt').style.width=Math.max(0,Math.min(100,(db+60)*100/60))+'%';
+  const open=measuring||!$('#gate').checked||db>P.gateDb;
+  A.gate.gain.setTargetAtTime(open?1:0,ctx.currentTime,open?.01:.06);
+  if($('#howl').checked&&!measuring)howl();
+}
+function howl(){
+  A.an.getFloatFrequencyData(fd);
+  const bw=ctx.sampleRate/4096,lo=Math.floor(250/bw),hi=Math.floor(7000/bw);
+  let mi=lo,mv=-200;
+  for(let i=lo;i<hi;i++)if(fd[i]>mv){mv=fd[i];mi=i}
+  let a=0,c=0;
+  for(let i=mi-12;i<=mi+12;i++)if(Math.abs(i-mi)>3&&fd[i]>-200){a+=fd[i];c++}
+  const ok=c>0&&mv>-32&&mv-a/c>24;
+  if(!ok)hc=0;else if(Math.abs(mi-hb)<=1)hc++;else{hb=mi;hc=1;h0=mv}
+  if(hc>=5&&mv-h0>=6){addNotch(mi*bw);hc=0}
+}
+function addNotch(fr){
+  const n=A.notch[slot++%8],t=ctx.currentTime;
+  n.frequency.value=fr;n.gain.value=-16;
+  A.duck.gain.cancelScheduledValues(t);A.duck.gain.setValueAtTime(.25,t);A.duck.gain.setTargetAtTime(1,t+.3,.25);
+  notched.push(Math.round(fr));if(notched.length>8)notched.shift();
+  $('#howlOut').textContent='Đã chặn hú tại: '+notched.join(', ')+' Hz';
+}
+
+/* ---------- Bắt tone từ tab nhạc ---------- */
+const pear=(x,y)=>{const n=x.length,mx=x.reduce((a,b)=>a+b)/n,my=y.reduce((a,b)=>a+b)/n;let a=0,b=0,c=0;
+  for(let i=0;i<n;i++){a+=(x[i]-mx)*(y[i]-my);b+=(x[i]-mx)**2;c+=(y[i]-my)**2}return a/Math.sqrt(b*c||1)};
+function bestKey(){
+  let best=-9,r=0,mn=0;
+  for(let t=0;t<12;t++)for(const m of[0,1]){
+    const x=[];for(let i=0;i<12;i++)x.push(chroma[(i+t)%12]);
+    const c=pear(x,m?KMIN:KMAJ);if(c>best){best=c;r=t;mn=m}
+  }
+  return{r,mn,c:best};
+}
+$('#tab').onclick=async()=>{
+  const out=$('#keyOut');
+  ds&&ds.getTracks().forEach(t=>t.stop());
+  try{ds=await navigator.mediaDevices.getDisplayMedia({video:true,audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}
+  catch(e){out.textContent='Chưa chọn tab nào. Thử lại và chọn tab đang phát nhạc.';return}
+  if(!ds.getAudioTracks().length){
+    ds.getTracks().forEach(t=>t.stop());ds=null;
+    out.textContent='Không có âm thanh. Hãy chọn một tab trình duyệt và tích "Chia sẻ âm thanh của tab".';return;
+  }
+  ds.getVideoTracks().forEach(t=>t.stop());
+  const an=ctx.createAnalyser();an.fftSize=16384;an.smoothingTimeConstant=.5;
+  ctx.createMediaStreamSource(ds).connect(an);
+  const buf=new Float32Array(8192);chroma.fill(0);
+  let frames=0,last=-1,streak=0;
+  ds.getAudioTracks()[0].onended=()=>{stopT(keyT);out.textContent+=' (đã ngừng chia sẻ tab)'};
+  out.textContent='Đang nghe nhạc để dò tone...';
+  stopT(keyT);
+  keyT=ticker(400,()=>{
+    an.getFloatFrequencyData(buf);
+    const bw=ctx.sampleRate/16384,fr=new Float32Array(12);let pk=-200;
+    for(let i=Math.ceil(110/bw);i<2000/bw;i++){
+      if(buf[i]>pk)pk=buf[i];
+      const pcl=((Math.round(12*Math.log2(i*bw/440))+69)%12+12)%12;
+      fr[pcl]+=Math.pow(10,buf[i]/20);
+    }
+    if(pk<-75)return;
+    const sum=fr.reduce((a,b)=>a+b,0)||1;
+    for(let i=0;i<12;i++)chroma[i]=chroma[i]*.94+fr[i]/sum*.06;
+    if(++frames<10)return;
+    const k=bestKey(),id=k.r*2+k.mn;
+    out.textContent='Tone của nhạc: '+NOTES[k.r]+(k.mn?' thứ':' trưởng')+' (độ chắc chắn '+Math.round(k.c*100)+'%)';
+    if(id===last)streak++;else{last=id;streak=0}
+    if(streak>=4&&k.c>.5&&$('#follow').checked){
+      P.root=k.r;P.scale=k.mn?'min':'maj';$('#root').value=k.r;$('#scale').value=P.scale;apply();
+    }
+  });
+};
+</script>
+</body>
+</html>
