@@ -52,7 +52,7 @@ select{width:100%;margin:4px 0 10px;padding:10px;border-radius:10px;border:1px s
 <section>
 <button id="go">Bắt đầu hát</button>
 <div class="row"><span id="lat" class="hint" style="margin:0">Độ trễ: chưa chạy</span><div class="meter"><i id="mt"></i></div></div>
-<div id="note">–<small>Nốt đang hát</small></div>
+<div id="note">–<small>Nốt đang hát (cần bật auto-tune)</small></div>
 <p id="tip" class="hint warn" hidden></p>
 </section>
 
@@ -62,10 +62,10 @@ select{width:100%;margin:4px 0 10px;padding:10px;border-radius:10px;border:1px s
 <label class="hint" for="inSel">Micro</label><select id="inSel"></select>
 <div id="outBox"><label class="hint" for="outSel">Loa hoặc tai nghe</label><select id="outSel"></select></div>
 <label class="chk"><input type="checkbox" id="aec"> Đang dùng loa ngoài: bật khử vang của trình duyệt</label>
-<label class="hint" for="buf">Bộ đệm âm thanh</label><select id="buf"><option value="i">Thấp (ổn định)</option><option value="0">Nhỏ nhất (trễ thấp hơn, dễ bị rè)</option></select>
+<label class="hint" for="buf">Bộ đệm âm thanh</label><select id="buf"><option value="b">Cân bằng (ít tạch nhất)</option><option value="i">Thấp (trễ thấp hơn)</option><option value="0">Nhỏ nhất (dễ bị tạch)</option></select>
 <button id="meas">Đo độ trễ thật</button>
 <p id="measOut" class="hint">Hạ âm lượng tai nghe, áp micro sát loa tai nghe rồi bấm. Trang sẽ phát 5 tiếng tạch ngắn.</p>
-<p class="hint">Tai nghe có dây cho độ trễ thấp nhất. Bluetooth thường trễ 150 đến 300 ms.</p>
+<p class="hint">Tai nghe có dây cho độ trễ thấp nhất. Nếu nghe tạch tạch: chọn bộ đệm Cân bằng, dùng mic và tai nghe cùng một thiết bị (ví dụ headset) và đóng bớt tab nặng.</p>
 </section>
 
 <section>
@@ -113,7 +113,7 @@ function ticker(ms,fn){
   try{const w=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),'+ms+')'],{type:'text/javascript'})));w.onmessage=fn;return w}
   catch(e){return setInterval(fn,ms)}
 }
-let ctx,A,stream,ds,timers=[],keyT,chroma=new Float32Array(12),notched=[],slot=0;
+let measuring=false,ctx,A,stream,ds,timers=[],keyT,chroma=new Float32Array(12),notched=[],slot=0;
 
 /* Auto-tune: dò cao độ (NSDF) + dịch cao độ bằng hai đường trễ xoay vòng. */
 const WORKLET=`
@@ -227,7 +227,7 @@ $('#clr').onclick=()=>{if(!A)return;A.notch.forEach(n=>n.gain.value=0);notched=[
 const nn=m=>NOTES[((Math.round(m)%12)+12)%12]+(Math.floor(Math.round(m)/12)-1);
 function showNote(d){
   const el=$('#note');
-  if(!d.midi){el.innerHTML='–<small>Nốt đang hát</small>';return}
+  if(!d.midi){el.innerHTML='–<small>Nốt đang hát (cần bật auto-tune)</small>';return}
   const c=Math.round((d.midi-Math.round(d.midi))*100);
   el.innerHTML=nn(d.midi)+'<small>'+(c>0?'+':'')+c+' cent'+(P.tune?', chỉnh về '+nn(d.snap):'')+'</small>';
 }
@@ -248,8 +248,15 @@ function swapIR(){
     setTimeout(()=>{if(A){A.conv.buffer=makeIR(P.size);apply()}},80);
   },150);
 }
+function route(on){
+  if(!A||A.tOn===on)return;
+  A.gate.disconnect();A.tuner.disconnect();
+  if(on){A.gate.connect(A.tuner);A.tuner.connect(A.mic)}else A.gate.connect(A.mic);
+  A.tOn=on;
+}
 function apply(){
   if(!A)return;
+  route(P.tune||measuring);
   const t=ctx.currentTime,s=(p,v)=>p.setTargetAtTime(v,t,.02);
   s(A.mic.gain,P.mic);s(A.master.gain,P.master);s(A.ew.gain,P.echo);s(A.delay.delayTime,P.time/1000);s(A.fb.gain,P.fb);s(A.rw.gain,P.rev);
   A.tuner.port.postMessage({on:P.tune,root:P.root,mask:MASKS[P.scale],speed:.01*Math.pow(60,P.spd/100),amt:P.amt,W:$('#lowlat').checked?512:1024});
@@ -257,7 +264,7 @@ function apply(){
 async function setMic(){
   stream&&stream.getTracks().forEach(t=>t.stop());
   const id=$('#inSel').value;
-  stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined,echoCancellation:$('#aec').checked,noiseSuppression:false,autoGainControl:false,channelCount:1,latency:{ideal:0}}});
+  stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined,echoCancellation:$('#aec').checked,noiseSuppression:false,autoGainControl:false,channelCount:1}});
   A.src&&A.src.disconnect();
   A.src=ctx.createMediaStreamSource(stream);A.src.connect(A.hp);
   A.inLat=stream.getAudioTracks()[0].getSettings().latency||0;
@@ -278,7 +285,7 @@ async function devices(){
 async function start(){
   const go=$('#go');go.disabled=true;
   try{
-    ctx=new AudioContext({latencyHint:$('#buf').value==='0'?0:'interactive'});await ctx.resume();
+    ctx=new AudioContext({latencyHint:{b:'balanced',i:'interactive','0':0}[$('#buf').value]});await ctx.resume();
     ctx.onstatechange=()=>{ctx&&ctx.state==='suspended'&&ctx.resume()};
     await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET],{type:'text/javascript'})));
     const f=(type,fr,q=1,g=0)=>{const b=ctx.createBiquadFilter();b.type=type;b.frequency.value=fr;b.Q.value=q;b.gain.value=g;return b};
@@ -293,7 +300,7 @@ async function start(){
     A.clip.curve=cv;A.clip.oversample='none';
     A.conv.buffer=makeIR(P.size);
     const link=(...n)=>n.reduce((a,b)=>(a.connect(b),b));
-    link(A.hp,...A.notch,A.gate,A.tuner,A.mic);
+    link(A.hp,...A.notch,A.gate);A.gate.connect(A.mic);A.tOn=false;
     A.notch[7].connect(A.an);A.notch[7].connect(A.lvl);
     A.mic.connect(A.dry).connect(A.comp);
     link(A.mic,A.delay,A.elp,A.ew,A.comp);A.elp.connect(A.fb).connect(A.delay);
@@ -330,14 +337,14 @@ function slow(){
 
 /* ---------- Chống hú + cổng nhiễu + đo mức ---------- */
 const fd=new Float32Array(2048),td=new Float32Array(512);
-let hb=-9,hc=0,h0=0,measuring=false;
+let hb=-9,hc=0,h0=0;
 $('#meas').onclick=()=>{
   if(!A){$('#measOut').textContent='Bấm "Bắt đầu hát" trước.';return}
   measuring=true;$('#meas').disabled=true;
   $('#measOut').textContent='Đang đo, khoảng 3 giây...';
   const t=ctx.currentTime;
   [A.ew,A.rw].forEach(n=>{n.gain.cancelScheduledValues(t);n.gain.value=0});
-  A.tuner.port.postMessage({meas:true});
+  route(true);A.tuner.port.postMessage({meas:true});
   setTimeout(()=>measuring&&measDone(null),5000);
 };
 function measDone(ms){
@@ -369,8 +376,8 @@ function howl(){
 }
 function addNotch(fr){
   const n=A.notch[slot++%8],t=ctx.currentTime;
-  n.frequency.value=fr;n.gain.value=-16;
-  A.duck.gain.cancelScheduledValues(t);A.duck.gain.setValueAtTime(.25,t);A.duck.gain.setTargetAtTime(1,t+.3,.25);
+  n.frequency.value=fr;n.gain.cancelScheduledValues(t);n.gain.setTargetAtTime(-16,t,.01);
+  const d=A.duck.gain;d.cancelScheduledValues(t);d.setValueAtTime(d.value,t);d.linearRampToValueAtTime(.25,t+.015);d.setTargetAtTime(1,t+.3,.25);
   notched.push(Math.round(fr));if(notched.length>8)notched.shift();
   $('#howlOut').textContent='Đã chặn hú tại: '+notched.join(', ')+' Hz';
 }
