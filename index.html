@@ -62,10 +62,11 @@ select{width:100%;margin:4px 0 10px;padding:10px;border-radius:10px;border:1px s
 <label class="hint" for="inSel">Micro</label><select id="inSel"></select>
 <div id="outBox"><label class="hint" for="outSel">Loa hoặc tai nghe</label><select id="outSel"></select></div>
 <label class="chk"><input type="checkbox" id="aec"> Đang dùng loa ngoài: bật khử vang của trình duyệt</label>
+<label class="chk"><input type="checkbox" id="ns"> Khử ồn nền của trình duyệt (có thể thêm vài chục ms trễ)</label>
 <label class="hint" for="buf">Bộ đệm âm thanh</label><select id="buf"><option value="b">Cân bằng (ít tạch nhất)</option><option value="i">Thấp (trễ thấp hơn)</option><option value="0">Nhỏ nhất (dễ bị tạch)</option></select>
 <button id="meas">Đo độ trễ thật</button>
 <p id="measOut" class="hint">Hạ âm lượng tai nghe, áp micro sát loa tai nghe rồi bấm. Trang sẽ phát 5 tiếng tạch ngắn.</p>
-<p class="hint">Tai nghe có dây cho độ trễ thấp nhất. Nếu nghe tạch tạch: chọn bộ đệm Cân bằng, dùng mic và tai nghe cùng một thiết bị (ví dụ headset) và đóng bớt tab nặng.</p>
+<p class="hint">Tai nghe có dây cho độ trễ thấp nhất. Nếu nghe tạch tạch: chọn bộ đệm Cân bằng, dùng mic và tai nghe cùng một thiết bị (ví dụ headset) và đóng bớt tab nặng. Muốn biết tạch do hiệu ứng hay do thiết bị: bấm "Tắt hiệu ứng", nếu vẫn tạch thì do thiết bị hoặc bộ đệm.</p>
 </section>
 
 <section>
@@ -92,9 +93,9 @@ select{width:100%;margin:4px 0 10px;padding:10px;border-radius:10px;border:1px s
 </section>
 
 <section>
-<h2>Chống hú</h2>
+<h2>Chống hú và chống ồn</h2>
 <label class="chk"><input type="checkbox" id="howl" checked> Tự động chặn tần số hú</label>
-<label class="chk"><input type="checkbox" id="gate"> Cổng nhiễu: tắt mic khi bạn không hát</label>
+<label class="chk"><input type="checkbox" id="gate"> Chống ồn nền: tắt mic khi bạn không hát (cổng nhiễu)</label>
 <div id="gt"></div>
 <p id="howlOut" class="hint">Bộ giới hạn âm lượng (không thêm độ trễ) luôn bật. Chưa phát hiện hú.</p>
 <button id="clr">Xóa bộ lọc hú</button>
@@ -209,6 +210,7 @@ $('#lowlat').onchange=apply;
 $('#buf').onchange=()=>{if(A){stop();start()}};
 $('#inSel').onchange=()=>A&&setMic();
 $('#aec').onchange=()=>A&&setMic();
+$('#ns').onchange=()=>A&&setMic();
 $('#outSel').onchange=e=>ctx&&ctx.setSinkId&&ctx.setSinkId(e.target.value).catch(()=>{});
 if(!('setSinkId' in AudioContext.prototype))$('#outBox').hidden=true;
 if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){
@@ -264,7 +266,7 @@ function apply(){
 async function setMic(){
   stream&&stream.getTracks().forEach(t=>t.stop());
   const id=$('#inSel').value;
-  stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined,echoCancellation:$('#aec').checked,noiseSuppression:false,autoGainControl:false,channelCount:1}});
+  stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined,echoCancellation:$('#aec').checked,noiseSuppression:$('#ns').checked,autoGainControl:false,channelCount:1}});
   A.src&&A.src.disconnect();
   A.src=ctx.createMediaStreamSource(stream);A.src.connect(A.hp);
   A.inLat=stream.getAudioTracks()[0].getSettings().latency||0;
