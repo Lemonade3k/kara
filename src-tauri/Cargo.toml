@@ -1,0 +1,26 @@
+[package]
+name = "karastudio"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Low-latency Windows karaoke vocal console with echo, reverb, noise reduction, and anti-feedback"
+
+[lib]
+name = "karastudio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+kara-dsp = { path = "../crates/dsp" }
+kara-audio-io = { path = "../crates/audio-io" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

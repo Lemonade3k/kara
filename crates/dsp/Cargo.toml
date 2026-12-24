@@ -1,0 +1,21 @@
+[package]
+name = "kara-dsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["rnnoise"]
+rnnoise = ["dep:nnnoiseless"]
+render-cli = ["dep:hound"]
+
+[dependencies]
+rustfft = "6.4"
+serde = { version = "1", features = ["derive"] }
+nnnoiseless = { version = "0.5", default-features = false, optional = true }
+hound = { version = "3.5", optional = true }
+
+[[bin]]
+name = "kara-render"
+path = "src/bin/render_wav.rs"
+required-features = ["render-cli"]

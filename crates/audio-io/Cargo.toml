@@ -1,0 +1,17 @@
+[package]
+name = "kara-audio-io"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kara-dsp = { path = "../dsp" }
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(windows)'.dependencies]
+rtrb = "0.4"
+wasapi = "0.28.0"
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+] }
