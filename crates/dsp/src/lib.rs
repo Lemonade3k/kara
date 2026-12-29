@@ -1,6 +1,8 @@
 pub mod afs;
+pub mod autotune;
 pub mod biquad;
 pub mod clock_bridge;
+pub mod denoise;
 pub mod dynamics;
 pub mod echo;
 pub mod freq_shift;
@@ -10,7 +12,9 @@ pub mod reverb;
 pub mod rnnoise_wrap;
 
 use afs::AntiFeedback;
+use autotune::AutoTuner;
 use biquad::{Biquad, BiquadCoeffs, HumFilter};
+use denoise::SpectralDenoiser;
 use dynamics::{coeff_ms, Compressor, Limiter, NoiseGate};
 use echo::PingPongEcho;
 use freq_shift::FrequencyShifter;
@@ -19,7 +23,7 @@ use params::{db_to_lin, lin_to_db, EngineParams, TelemetrySnapshot};
 use reverb::StereoReverb;
 use rnnoise_wrap::RnnoiseProcessor;
 
-pub use params::{builtin_presets, HumFilterMode, NotchInfo, VocalPreset, DEFAULT_SAMPLE_RATE, MAX_NOTCHES, SPECTRUM_BINS};
+pub use params::{builtin_presets, AutotuneScale, HumFilterMode, NotchInfo, VocalPreset, DEFAULT_SAMPLE_RATE, MAX_NOTCHES, SPECTRUM_BINS};
 
 /// Real-time-safe karaoke vocal processor.
 /// Zero heap allocations occur inside `process_block`.
@@ -45,10 +49,12 @@ pub struct VocalEngine {
     eq_high: Biquad,
     last_filter_sig: (f32, f32, f32, f32, f32),
 
-    // Dynamics & anti-feedback
+    // Dynamics, denoising, pitch correction & anti-feedback
+    denoiser: SpectralDenoiser,
     gate: NoiseGate,
     rnnoise: RnnoiseProcessor,
     was_rnnoise_on: bool,
+    autotuner: AutoTuner,
     afs: AntiFeedback,
     freq_shift: FrequencyShifter,
     comp: Compressor,
@@ -112,9 +118,11 @@ impl VocalEngine {
             eq_low,
             eq_mid,
             eq_high,
+            denoiser: SpectralDenoiser::new(sr),
             gate: NoiseGate::new(sr),
             rnnoise: RnnoiseProcessor::new(),
             was_rnnoise_on: false,
+            autotuner: AutoTuner::new(sr),
             afs: AntiFeedback::new(sr),
             freq_shift: FrequencyShifter::new(sr),
             comp: Compressor::new(sr),
@@ -158,6 +166,14 @@ impl VocalEngine {
 
     pub fn clear_notches(&mut self) {
         self.afs.clear_notches();
+    }
+
+    pub fn learn_noise_profile(&mut self) {
+        self.denoiser.start_learning();
+    }
+
+    pub fn clear_noise_profile(&mut self) {
+        self.denoiser.clear_profile();
     }
 
     pub fn start_latency_probe(&mut self) {
@@ -209,18 +225,24 @@ impl VocalEngine {
             self.echo_mix_cur += (p.echo_mix - self.echo_mix_cur) * gs;
             self.reverb_mix_cur += (p.reverb_mix - self.reverb_mix_cur) * gs;
 
-            // 1. Cleanup filters (0 latency): HPF, LPF, laptop 50/60 Hz AC hum notch
+            // 1. Cleanup filters (0 latency): HPF, LPF, 10-harmonic laptop 50/60 Hz AC hum notch
             let mut v = self.hum.process(self.lpf.process(self.hpf.process(raw)));
 
-            // 2. Smooth expander / noise gate
+            // 2. Adaptive spectral denoiser (2.67 ms @ 48 kHz — removes electrical buzz/hiss even while singing)
+            v = self.denoiser.process_sample(v, p.denoise_enabled, p.denoise_strength);
+
+            // 3. Smooth expander / noise gate
             v = self.gate.process(v, p.gate_enabled, p.gate_threshold_db, p.gate_floor_db);
 
-            // 3. Optional AI denoiser (RNNoise, +10 ms at 48 kHz)
+            // 4. Optional AI denoiser (RNNoise, +10 ms at 48 kHz)
             if use_rnnoise {
                 v = self.rnnoise.process_sample(v);
             }
 
-            // 4. Pre-saturation Adaptive Feedback Suppression (0-latency notch bank)
+            // 5. Optional low-latency Auto-tune (YIN + period-synchronous splice shifter)
+            v = self.autotuner.process_sample(v, p);
+
+            // 6. Pre-saturation Adaptive Feedback Suppression (0-latency notch bank)
             v = self.afs.process_sample(v, p.afs_enabled, p.afs_sensitivity, p.ringout_mode);
             if self.afs.duck_request {
                 self.duck_gain = self.duck_gain.min(db_to_lin(-9.0));
@@ -228,10 +250,10 @@ impl VocalEngine {
             }
             self.duck_gain += (1.0 - self.duck_gain) * self.duck_release;
 
-            // 5. Optional Hilbert Frequency Shifter (±3..±5 Hz breaks speaker feedback phase buildup)
+            // 7. Optional Hilbert Frequency Shifter (±3..±5 Hz breaks speaker feedback phase buildup)
             v = self.freq_shift.process(v, p.freq_shift_enabled, p.freq_shift_hz);
 
-            // 6. Mic gain + 3-band EQ + real feed-forward vocal compressor
+            // 8. Mic gain + 3-band EQ + real feed-forward vocal compressor
             v *= self.mic_gain_cur;
             v = self.eq_high.process(self.eq_mid.process(self.eq_low.process(v)));
             v = self.comp.process(v, p.comp_amount);
@@ -239,7 +261,7 @@ impl VocalEngine {
             // Voice meter (post-DSP vocal bus)
             self.meter_voice_sq += v * v;
 
-            // 7. Parallel Stereo Ping-Pong Echo & Stereo Freeverb + Pre-delay
+            // 9. Parallel Stereo Ping-Pong Echo & Stereo Freeverb + Pre-delay
             let (el, er) = self
                 .echo
                 .process_mono_to_stereo(v, p.echo_time_ms, p.echo_feedback, p.echo_tone_hz);
@@ -251,7 +273,7 @@ impl VocalEngine {
             let raw_l = (v + el * self.echo_mix_cur + rl * self.reverb_mix_cur) * mix_scale;
             let raw_r = (v + er * self.echo_mix_cur + rr * self.reverb_mix_cur) * mix_scale;
 
-            // 8. Stereo-linked zero-latency limiter protecting speakers & ears
+            // 10. Stereo-linked zero-latency limiter protecting speakers & ears
             let (fl, fr) = self.limiter.process_stereo(raw_l, raw_r);
             out_l[i] = fl;
             out_r[i] = fr;
@@ -272,11 +294,22 @@ impl VocalEngine {
         let voice_rms = (self.meter_voice_sq / n).sqrt();
         let out_rms = (self.meter_out_sq / n).sqrt();
 
-        let algo_latency_ms = if cfg!(feature = "rnnoise") && self.params.rnnoise_enabled {
+        let denoise_lat = if self.params.denoise_enabled {
+            self.denoiser.latency_ms()
+        } else {
+            0.0
+        };
+        let rnnoise_lat = if cfg!(feature = "rnnoise") && self.params.rnnoise_enabled {
             self.rnnoise.latency_samples() as f32 * 1000.0 / self.sample_rate
         } else {
-            0.25 // IIR + limiter negligible phase group delay
+            0.0
         };
+        let at_lat = if self.params.autotune_enabled {
+            self.autotuner.active_latency_ms
+        } else {
+            0.0
+        };
+        let algo_latency_ms = (denoise_lat + rnnoise_lat + at_lat).max(0.25);
 
         let snap = TelemetrySnapshot {
             mic_in_db: lin_to_db(mic_rms).max(-90.0),
@@ -295,6 +328,16 @@ impl VocalEngine {
             probe_running: self.probe.is_running(),
             sample_rate: self.sample_rate as u32,
             rnnoise_available: cfg!(feature = "rnnoise"),
+            pitch_voiced: self.autotuner.voiced,
+            detected_midi: self.autotuner.detected_midi,
+            target_midi: self.autotuner.target_midi,
+            key_detect_active: false,
+            detected_key_root: None,
+            detected_key_minor: false,
+            detected_key_confidence: 0.0,
+            denoise_learning: self.denoiser.is_learning(),
+            denoise_has_profile: self.denoiser.has_profile(),
+            denoise_learn_progress: self.denoiser.learn_progress(),
         };
 
         self.meter_mic_sq = 0.0;
@@ -313,8 +356,10 @@ impl VocalEngine {
         self.eq_low.reset();
         self.eq_mid.reset();
         self.eq_high.reset();
+        self.denoiser.reset();
         self.gate.reset();
         self.rnnoise.reset();
+        self.autotuner.reset();
         self.afs.reset();
         self.freq_shift.reset();
         self.comp.reset();
@@ -418,6 +463,8 @@ mod tests {
         let mut engine = VocalEngine::new(SR);
         let mut p = EngineParams::default();
         p.gate_enabled = false;
+        p.denoise_enabled = false;
+        p.hum_filter = HumFilterMode::Off;
         p.afs_enabled = true;
         p.afs_sensitivity = 0.7;
         p.echo_mix = 0.0;
@@ -553,6 +600,8 @@ mod tests {
         let mut engine = VocalEngine::new(SR);
         let mut p = EngineParams::default();
         p.gate_enabled = false;
+        p.denoise_enabled = false;
+        p.hum_filter = HumFilterMode::Off;
         p.afs_enabled = false;
         p.echo_mix = 0.0;
         p.reverb_mix = 0.0;
@@ -578,5 +627,179 @@ mod tests {
         let out_rms = rms(&ol[n / 2..]);
         let atten_db = lin_to_db(out_rms / in_rms);
         assert!(atten_db < -12.0, "expected RNNoise attenuation < -12 dB, got {atten_db:.2} dB");
+    }
+
+    #[test]
+    fn yin_detector_is_accurate_across_vocal_range() {
+        let test_freqs = [110.0_f32, 220.0, 329.63, 440.0, 659.25];
+        for &target in &test_freqs {
+            let mut det = autotune::pitch::YinDetector::new(SR);
+            for i in 0..4_800 {
+                let s = 0.3 * (TAU * target * i as f32 / SR).sin()
+                    + 0.1 * (TAU * target * 2.0 * i as f32 / SR).sin();
+                det.push(s);
+            }
+            let (est, conf) = det.detect().expect("should detect voiced tone");
+            let cents_err = 1200.0 * (est / target).log2().abs();
+            assert!(
+                cents_err < 5.0 && conf > 0.85,
+                "target {target} Hz -> got {est:.2} Hz ({cents_err:.2} cents, conf={conf:.2})"
+            );
+        }
+    }
+
+    #[test]
+    fn autotune_corrects_flat_note_to_scale_target() {
+        let mut engine = VocalEngine::new(SR);
+        let mut p = EngineParams::default();
+        p.gate_enabled = false;
+        p.afs_enabled = false;
+        p.echo_mix = 0.0;
+        p.reverb_mix = 0.0;
+        p.comp_amount = 0.0;
+        p.autotune_enabled = true;
+        p.autotune_root = 0; // C major (contains A4 = 440 Hz)
+        p.autotune_scale = AutotuneScale::Major;
+        p.autotune_amount = 1.0;
+        p.autotune_retune_ms = 2.0; // hard-tune fast lock
+        p.autotune_humanize = 0.0;
+        p.autotune_keep_vibrato = 0.0;
+        engine.set_params(p);
+
+        // Sing flat A4: 429 Hz (~ -44 cents)
+        let n = 24_000;
+        let inp: Vec<f32> = (0..n).map(|i| 0.3 * (TAU * 429.0 * i as f32 / SR).sin()).collect();
+        let mut ol = vec![0.0; n];
+        let mut or = vec![0.0; n];
+        engine.process_block(&inp, &mut ol, &mut or);
+
+        // Measure pitch of corrected output tail using YIN
+        let mut check = autotune::pitch::YinDetector::new(SR);
+        for &s in &ol[n - 4_800..] {
+            check.push(s);
+        }
+        let (out_hz, _) = check.detect().expect("corrected output should remain voiced");
+        let cents_off_a4 = 1200.0 * (out_hz / 440.0).log2().abs();
+        assert!(
+            cents_off_a4 < 12.0,
+            "expected corrected output near 440 Hz, got {out_hz:.2} Hz ({cents_off_a4:.2} cents off)"
+        );
+        assert!(ol.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn key_detector_identifies_c_major_and_a_minor() {
+        // C major chord: C4, E4, G4 + G3 bass
+        let mut kd_maj = autotune::key_detect::KeyDetector::new(SR);
+        let c_maj_freqs = [196.0_f32, 261.63, 329.63, 392.0, 523.25];
+        let n = 48_000;
+        let sig_maj: Vec<f32> = (0..n)
+            .map(|i| {
+                let t = i as f32 / SR;
+                c_maj_freqs.iter().map(|&f| 0.1 * (TAU * f * t).sin()).sum()
+            })
+            .collect();
+        kd_maj.push_samples(&sig_maj);
+        let k_maj = kd_maj.latest.expect("should detect key for C major");
+        assert_eq!(k_maj.root, 0, "expected root C (0), got {:?}", k_maj);
+        assert!(!k_maj.is_minor, "expected major, got {:?}", k_maj);
+
+        // A minor chord: A3, C4, E4, A4
+        let mut kd_min = autotune::key_detect::KeyDetector::new(SR);
+        let a_min_freqs = [220.0_f32, 261.63, 329.63, 440.0];
+        let sig_min: Vec<f32> = (0..n)
+            .map(|i| {
+                let t = i as f32 / SR;
+                a_min_freqs.iter().map(|&f| 0.12 * (TAU * f * t).sin()).sum()
+            })
+            .collect();
+        kd_min.push_samples(&sig_min);
+        let k_min = kd_min.latest.expect("should detect key for A minor");
+        assert_eq!(k_min.root, 9, "expected root A (9), got {:?}", k_min);
+        assert!(k_min.is_minor, "expected minor, got {:?}", k_min);
+    }
+
+    #[test]
+    fn hum_filter_suppresses_electrical_buzz_harmonics() {
+        let mut engine = VocalEngine::new(SR);
+        let mut p = EngineParams::default();
+        p.hpf_hz = 40.0;
+        p.hum_filter = HumFilterMode::Hz50;
+        p.denoise_enabled = false;
+        p.gate_enabled = false;
+        p.afs_enabled = false;
+        p.echo_mix = 0.0;
+        p.reverb_mix = 0.0;
+        p.comp_amount = 0.0;
+        engine.set_params(p);
+
+        // Typical laptop charger buzz: 50 Hz + odd & even harmonics up to 450 Hz
+        let n = 48_000;
+        let buzz: Vec<f32> = (0..n)
+            .map(|i| {
+                let t = i as f32 / SR;
+                (1..=9)
+                    .map(|h| (0.12 / h as f32) * (TAU * 50.0 * h as f32 * t).sin())
+                    .sum()
+            })
+            .collect();
+        let mut ol = vec![0.0; n];
+        let mut or = vec![0.0; n];
+        engine.process_block(&buzz, &mut ol, &mut or);
+
+        let atten_db = lin_to_db(rms(&ol[n / 2..]) / rms(&buzz[n / 2..]));
+        assert!(
+            atten_db < -18.0,
+            "expected 10-harmonic electrical buzz suppression < -18 dB, got {atten_db:.2} dB"
+        );
+    }
+
+    #[test]
+    fn spectral_denoiser_learns_and_suppresses_constant_noise() {
+        let mut engine = VocalEngine::new(SR);
+        let mut p = EngineParams::default();
+        p.hpf_hz = 40.0;
+        p.hum_filter = HumFilterMode::Off;
+        p.denoise_enabled = true;
+        p.denoise_strength = 0.9;
+        p.gate_enabled = false;
+        p.afs_enabled = false;
+        p.echo_mix = 0.0;
+        p.reverb_mix = 0.0;
+        p.comp_amount = 0.0;
+        engine.set_params(p);
+
+        // Deterministic white hiss + 1800 Hz USB coil whine
+        let mut state: u32 = 0xCAFE_BABE;
+        let make_noise = |len: usize, st: &mut u32| -> Vec<f32> {
+            (0..len)
+                .map(|i| {
+                    *st = st.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let u = ((*st >> 8) as f32 / (1 << 24) as f32) * 2.0 - 1.0;
+                    u * 0.04 + 0.025 * (TAU * 1_800.0 * i as f32 / SR).sin()
+                })
+                .collect()
+        };
+
+        // 1) Learn noise profile over ~1.6 seconds
+        engine.learn_noise_profile();
+        let learn_sig = make_noise(80_000, &mut state);
+        let mut ol = vec![0.0; learn_sig.len()];
+        let mut or = vec![0.0; learn_sig.len()];
+        engine.process_block(&learn_sig, &mut ol, &mut or);
+        let snap = engine.take_telemetry();
+        assert!(snap.denoise_has_profile, "noise profile should finish learning");
+
+        // 2) Test suppression on fresh noise
+        let test_noise = make_noise(24_000, &mut state);
+        let mut tl = vec![0.0; test_noise.len()];
+        let mut tr = vec![0.0; test_noise.len()];
+        engine.process_block(&test_noise, &mut tl, &mut tr);
+
+        let atten_db = lin_to_db(rms(&tl[12_000..]) / rms(&test_noise[12_000..]));
+        assert!(
+            atten_db < -12.0,
+            "expected spectral denoiser attenuation < -12 dB, got {atten_db:.2} dB"
+        );
     }
 }

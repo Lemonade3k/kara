@@ -196,23 +196,25 @@ impl Biquad {
     }
 }
 
-/// Narrow cascaded AC-mains hum suppressor for noisy 3.5 mm laptop jacks (50/60 Hz + 2nd & 3rd harmonics).
+/// Narrow cascaded AC-mains hum & charger buzz suppressor for noisy 3.5 mm laptop jacks.
+/// Cuts fundamental + 9 harmonics (50..500 Hz or 60..600 Hz) using `f64` high-Q notches with 0 ms latency.
+const HUM_HARMONICS: usize = 10;
+
 pub struct HumFilter {
     sample_rate: f32,
     mode: HumFilterMode,
-    stages: [Biquad; 3],
+    stages: Vec<Biquad>,
 }
 
 impl HumFilter {
     pub fn new(sample_rate: f32) -> Self {
+        let stages = (0..HUM_HARMONICS)
+            .map(|_| Biquad::new(sample_rate, 6.0))
+            .collect();
         Self {
             sample_rate,
             mode: HumFilterMode::Off,
-            stages: [
-                Biquad::new(sample_rate, 6.0),
-                Biquad::new(sample_rate, 6.0),
-                Biquad::new(sample_rate, 6.0),
-            ],
+            stages,
         }
     }
 
@@ -227,24 +229,28 @@ impl HumFilter {
                     st.set_target(BiquadCoeffs::IDENTITY);
                 }
             }
-            HumFilterMode::Hz50 => {
-                self.stages[0].set_target(BiquadCoeffs::notch(self.sample_rate, 50.0, 22.0));
-                self.stages[1].set_target(BiquadCoeffs::notch(self.sample_rate, 100.0, 30.0));
-                self.stages[2].set_target(BiquadCoeffs::notch(self.sample_rate, 150.0, 35.0));
-            }
-            HumFilterMode::Hz60 => {
-                self.stages[0].set_target(BiquadCoeffs::notch(self.sample_rate, 60.0, 22.0));
-                self.stages[1].set_target(BiquadCoeffs::notch(self.sample_rate, 120.0, 30.0));
-                self.stages[2].set_target(BiquadCoeffs::notch(self.sample_rate, 180.0, 35.0));
+            HumFilterMode::Hz50 | HumFilterMode::Hz60 => {
+                let base = if mode == HumFilterMode::Hz50 { 50.0 } else { 60.0 };
+                for (i, st) in self.stages.iter_mut().enumerate() {
+                    let h = (i + 1) as f32;
+                    let freq = base * h;
+                    // Slightly tighter Q at higher harmonics preserves vocal body/clarity
+                    let q = (22.0 + h * 4.0).min(55.0);
+                    st.set_target(BiquadCoeffs::notch(self.sample_rate, freq, q));
+                }
             }
         }
     }
 
     #[inline]
     pub fn process(&mut self, mut x: f32) -> f32 {
-        x = self.stages[0].process(x);
-        x = self.stages[1].process(x);
-        self.stages[2].process(x)
+        if self.mode == HumFilterMode::Off {
+            return x;
+        }
+        for st in &mut self.stages {
+            x = st.process(x);
+        }
+        x
     }
 
     pub fn reset(&mut self) {

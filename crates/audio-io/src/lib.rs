@@ -21,10 +21,15 @@ pub struct DeviceList {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutputMode {
-    /// IAudioClient3 shared low-latency stream — allows YouTube/Chrome/Spotify to play simultaneously.
+    /// IAudioClient3 Shared Low-Latency — keeps YouTube/Chrome/Spotify playing simultaneously without crackling.
+    /// Exclusive Output was removed because it blocks browsers and introduces noise on 3.5mm/USB-C adapters.
     SharedLowLatency,
-    /// WASAPI Exclusive event-driven stream — lowest possible latency, locks the speaker device.
-    Exclusive,
+}
+
+impl Default for OutputMode {
+    fn default() -> Self {
+        Self::SharedLowLatency
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,7 +37,7 @@ pub enum OutputMode {
 pub enum InputMode {
     /// Shared mode with AUDCLNT_STREAMOPTIONS_RAW to bypass Windows/Realtek slow APO effects.
     SharedRaw,
-    /// WASAPI Exclusive event-driven stream — lowest mic latency.
+    /// WASAPI Exclusive event-driven stream — lowest mic latency (does not block speaker/YouTube output).
     Exclusive,
 }
 
@@ -41,6 +46,7 @@ pub struct StreamConfig {
     pub input_device_id: Option<String>,
     pub output_device_id: Option<String>,
     pub input_mode: InputMode,
+    #[serde(default)]
     pub output_mode: OutputMode,
     pub buffer_frames: u32, // Requested period (e.g. 128, 256, 480)
 }
@@ -64,8 +70,15 @@ pub struct EngineStatus {
     pub active_output_mode: String,
     pub input_period_frames: u32,
     pub output_period_frames: u32,
+    pub input_sample_rate: u32,
+    pub output_sample_rate: u32,
     pub sample_rate: u32,
+    pub input_min_period_ms: f32,
+    pub output_min_period_ms: f32,
+    pub bridge_fill_ms: f32,
+    pub driver_latency_ms: f32,
     pub stream_latency_ms: f32,
+    pub raw_capture_ok: bool,
     pub underruns: u64,
     pub overruns: u64,
     pub error: Option<String>,
@@ -80,8 +93,15 @@ impl Default for EngineStatus {
             active_output_mode: "stopped".into(),
             input_period_frames: 0,
             output_period_frames: 0,
+            input_sample_rate: 48_000,
+            output_sample_rate: 48_000,
             sample_rate: 48_000,
+            input_min_period_ms: 0.0,
+            output_min_period_ms: 0.0,
+            bridge_fill_ms: 0.0,
+            driver_latency_ms: 0.0,
             stream_latency_ms: 0.0,
+            raw_capture_ok: false,
             underruns: 0,
             overruns: 0,
             error: None,
@@ -124,6 +144,8 @@ mod stub {
     pub struct AudioHost {
         params: EngineParams,
         running: bool,
+        key_detecting: bool,
+        has_profile: bool,
     }
 
     impl AudioHost {
@@ -131,6 +153,8 @@ mod stub {
             Self {
                 params,
                 running: false,
+                key_detecting: false,
+                has_profile: false,
             }
         }
 
@@ -141,6 +165,7 @@ mod stub {
 
         pub fn stop(&mut self) {
             self.running = false;
+            self.key_detecting = false;
         }
 
         pub fn set_params(&mut self, params: EngineParams) {
@@ -149,14 +174,47 @@ mod stub {
 
         pub fn clear_notches(&self) {}
 
+        pub fn learn_noise_profile(&mut self) {
+            self.has_profile = true;
+        }
+
+        pub fn clear_noise_profile(&mut self) {
+            self.has_profile = false;
+        }
+
         pub fn start_latency_probe(&self) {}
+
+        pub fn set_key_detect(
+            &mut self,
+            enabled: bool,
+            _output_device_id: Option<String>,
+        ) -> Result<(), String> {
+            self.key_detecting = enabled;
+            Ok(())
+        }
 
         pub fn status(&self) -> EngineStatus {
             let mut st = EngineStatus::default();
             st.running = self.running;
             st.active_input_mode = if self.running { "Linux Stub" } else { "stopped" }.into();
             st.active_output_mode = if self.running { "Linux Stub" } else { "stopped" }.into();
-            st.telemetry.algo_latency_ms = if self.params.rnnoise_enabled { 10.0 } else { 0.25 };
+            st.raw_capture_ok = true;
+            st.input_min_period_ms = 2.67;
+            st.output_min_period_ms = 2.67;
+            st.bridge_fill_ms = 5.33;
+            st.driver_latency_ms = 5.33;
+            st.stream_latency_ms = 10.66;
+            st.telemetry.algo_latency_ms = (if self.params.denoise_enabled { 2.67_f32 } else { 0.0 }
+                + if self.params.rnnoise_enabled { 10.0 } else { 0.0 }
+                + if self.params.autotune_enabled { 5.2 } else { 0.0 })
+            .max(0.25);
+            st.telemetry.denoise_has_profile = self.has_profile;
+            st.telemetry.key_detect_active = self.key_detecting;
+            if self.key_detecting {
+                st.telemetry.detected_key_root = Some(9);
+                st.telemetry.detected_key_minor = true;
+                st.telemetry.detected_key_confidence = 0.84;
+            }
             st
         }
     }

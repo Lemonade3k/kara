@@ -12,6 +12,16 @@ pub enum HumFilterMode {
     Hz60,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutotuneScale {
+    Major,
+    Minor,
+    PentatonicMajor,
+    PentatonicMinor,
+    Chromatic,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineParams {
     // Levels
@@ -32,6 +42,10 @@ pub struct EngineParams {
     pub gate_threshold_db: f32, // -80 .. -25 dB (default -52)
     pub gate_floor_db: f32,     // -48 .. -6 dB (default -24)
     pub comp_amount: f32,       // 0.0 .. 1.0 (default 0.35)
+    #[serde(default)]
+    pub denoise_enabled: bool,  // Adaptive spectral denoiser (2.67 ms @ 48 kHz)
+    #[serde(default = "default_denoise_strength")]
+    pub denoise_strength: f32,  // 0.0 .. 1.0
     pub rnnoise_enabled: bool,  // Optional AI denoise (+10 ms algorithmic latency)
 
     // Anti-feedback (speakers)
@@ -52,7 +66,33 @@ pub struct EngineParams {
     pub reverb_size: f32,       // 0.0 .. 1.0 (room size / decay)
     pub reverb_damp: f32,       // 0.0 .. 1.0 (high-frequency damping)
     pub reverb_predelay_ms: f32,// 0 .. 120 ms
+
+    // Auto-tune (Phase 4)
+    #[serde(default)]
+    pub autotune_enabled: bool,
+    #[serde(default)]
+    pub autotune_root: u8,              // 0 = C .. 11 = B
+    #[serde(default = "default_scale")]
+    pub autotune_scale: AutotuneScale,
+    #[serde(default = "default_at_amount")]
+    pub autotune_amount: f32,           // 0.0 .. 1.0
+    #[serde(default = "default_at_retune")]
+    pub autotune_retune_ms: f32,        // 0.5 .. 150 ms
+    #[serde(default = "default_at_humanize")]
+    pub autotune_humanize: f32,         // 0.0 .. 1.0
+    #[serde(default = "default_at_vibrato")]
+    pub autotune_keep_vibrato: f32,     // 0.0 .. 1.0
+    #[serde(default = "default_follow_key")]
+    pub autotune_follow_key: bool,
 }
+
+fn default_denoise_strength() -> f32 { 0.65 }
+fn default_scale() -> AutotuneScale { AutotuneScale::Major }
+fn default_at_amount() -> f32 { 0.85 }
+fn default_at_retune() -> f32 { 25.0 }
+fn default_at_humanize() -> f32 { 0.3 }
+fn default_at_vibrato() -> f32 { 0.7 }
+fn default_follow_key() -> bool { true }
 
 impl Default for EngineParams {
     fn default() -> Self {
@@ -70,6 +110,8 @@ impl Default for EngineParams {
             gate_threshold_db: -52.0,
             gate_floor_db: -24.0,
             comp_amount: 0.35,
+            denoise_enabled: true,
+            denoise_strength: 0.65,
             rnnoise_enabled: false,
             afs_enabled: true,
             afs_sensitivity: 0.55,
@@ -84,6 +126,14 @@ impl Default for EngineParams {
             reverb_size: 0.62,
             reverb_damp: 0.42,
             reverb_predelay_ms: 24.0,
+            autotune_enabled: false,
+            autotune_root: 0,
+            autotune_scale: AutotuneScale::Major,
+            autotune_amount: 0.85,
+            autotune_retune_ms: 25.0,
+            autotune_humanize: 0.3,
+            autotune_keep_vibrato: 0.7,
+            autotune_follow_key: true,
         }
     }
 }
@@ -100,6 +150,7 @@ impl EngineParams {
         self.gate_threshold_db = self.gate_threshold_db.clamp(-80.0, -25.0);
         self.gate_floor_db = self.gate_floor_db.clamp(-60.0, -6.0);
         self.comp_amount = self.comp_amount.clamp(0.0, 1.0);
+        self.denoise_strength = self.denoise_strength.clamp(0.0, 1.0);
         self.afs_sensitivity = self.afs_sensitivity.clamp(0.0, 1.0);
         self.freq_shift_hz = self.freq_shift_hz.clamp(-10.0, 10.0);
         self.echo_mix = self.echo_mix.clamp(0.0, 1.0);
@@ -110,6 +161,11 @@ impl EngineParams {
         self.reverb_size = self.reverb_size.clamp(0.05, 0.98);
         self.reverb_damp = self.reverb_damp.clamp(0.0, 0.95);
         self.reverb_predelay_ms = self.reverb_predelay_ms.clamp(0.0, 120.0);
+        self.autotune_root = self.autotune_root % 12;
+        self.autotune_amount = self.autotune_amount.clamp(0.0, 1.0);
+        self.autotune_retune_ms = self.autotune_retune_ms.clamp(0.5, 180.0);
+        self.autotune_humanize = self.autotune_humanize.clamp(0.0, 1.0);
+        self.autotune_keep_vibrato = self.autotune_keep_vibrato.clamp(0.0, 1.0);
     }
 }
 
@@ -248,6 +304,16 @@ pub struct TelemetrySnapshot {
     pub probe_running: bool,
     pub sample_rate: u32,
     pub rnnoise_available: bool,
+    pub pitch_voiced: bool,
+    pub detected_midi: f32,
+    pub target_midi: f32,
+    pub key_detect_active: bool,
+    pub detected_key_root: Option<u8>,
+    pub detected_key_minor: bool,
+    pub detected_key_confidence: f32,
+    pub denoise_learning: bool,
+    pub denoise_has_profile: bool,
+    pub denoise_learn_progress: f32,
 }
 
 impl Default for TelemetrySnapshot {
@@ -269,6 +335,16 @@ impl Default for TelemetrySnapshot {
             probe_running: false,
             sample_rate: DEFAULT_SAMPLE_RATE as u32,
             rnnoise_available: cfg!(feature = "rnnoise"),
+            pitch_voiced: false,
+            detected_midi: 0.0,
+            target_midi: 0.0,
+            key_detect_active: false,
+            detected_key_root: None,
+            detected_key_minor: false,
+            detected_key_confidence: 0.0,
+            denoise_learning: false,
+            denoise_has_profile: false,
+            denoise_learn_progress: 0.0,
         }
     }
 }

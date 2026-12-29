@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "KaraStudio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "com.karastudio.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -15,8 +15,8 @@
         "title": "KaraStudio — Karaoke Audio Console",
         "width": 1180,
         "height": 740,
-        "minWidth": 960,
-        "minHeight": 640,
+        "minWidth": 900,
+        "minHeight": 560,
         "resizable": true,
         "backgroundColor": "#0d1117"
       }
@@ -28,6 +28,11 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
+    "publisher": "KaraStudio Open Source",
+    "copyright": "Copyright (c) 2026 KaraStudio Contributors (MIT License)",
+    "category": "Music",
+    "shortDescription": "Low-latency Windows karaoke vocal console",
+    "longDescription": "Open-source low-latency karaoke audio console for Windows 10/11 with echo, reverb, electrical hum/noise suppression, anti-feedback, and real-time autotune.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

@@ -14,6 +14,7 @@ const isTauri = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 let mockRunning = false;
+let mockKeyDetect = false;
 let mockParams: EngineParams = { ...DEFAULT_PARAMS };
 let mockNotches = [
   { active: true, freq_hz: 1240, depth_db: -10, q: 28 },
@@ -93,9 +94,37 @@ export async function clearNotches(): Promise<void> {
   return invoke("clear_notches");
 }
 
+let mockHasNoiseProfile = false;
+export async function learnNoiseProfile(): Promise<void> {
+  if (!isTauri()) {
+    mockHasNoiseProfile = true;
+    return;
+  }
+  return invoke("learn_noise_profile");
+}
+
+export async function clearNoiseProfile(): Promise<void> {
+  if (!isTauri()) {
+    mockHasNoiseProfile = false;
+    return;
+  }
+  return invoke("clear_noise_profile");
+}
+
 export async function startLatencyProbe(): Promise<void> {
   if (!isTauri()) return;
   return invoke("start_latency_probe");
+}
+
+export async function setKeyDetect(
+  enabled: boolean,
+  outputDeviceId: string | null
+): Promise<void> {
+  if (!isTauri()) {
+    mockKeyDetect = enabled;
+    return;
+  }
+  return invoke("set_key_detect", { enabled, outputDeviceId });
 }
 
 export async function getStatus(): Promise<EngineStatus> {
@@ -105,8 +134,18 @@ export async function getStatus(): Promise<EngineStatus> {
         ...DEFAULT_STATUS,
         telemetry: {
           ...DEFAULT_STATUS.telemetry,
-          algo_latency_ms: mockParams.rnnoise_enabled ? 10.0 : 0.25,
+          algo_latency_ms: Math.max(
+            0.25,
+            (mockParams.denoise_enabled ? 2.67 : 0) +
+              (mockParams.rnnoise_enabled ? 10.0 : 0) +
+              (mockParams.autotune_enabled ? 5.2 : 0)
+          ),
           notches: mockNotches,
+          key_detect_active: mockKeyDetect,
+          detected_key_root: mockKeyDetect ? 9 : null,
+          detected_key_minor: mockKeyDetect,
+          detected_key_confidence: mockKeyDetect ? 0.84 : 0,
+          denoise_has_profile: mockHasNoiseProfile,
         },
       };
     }
@@ -119,14 +158,22 @@ export async function getStatus(): Promise<EngineStatus> {
       const noise = Math.sin(t * 7 + i * 1.4) * 3;
       return Math.max(-90, Math.min(-4, -68 + vocalBump + air + noise));
     });
+    const detMidi = 69 + Math.sin(t * 1.7) * 0.25;
     return {
       running: true,
       active_input_mode: "IAudioClient3 Raw (256f)",
-      active_output_mode: "IAudioClient3 Shared (256f)",
+      active_output_mode: "IAudioClient3 (256f)",
       input_period_frames: 256,
       output_period_frames: 256,
+      input_sample_rate: 48000,
+      output_sample_rate: 48000,
       sample_rate: 48000,
-      stream_latency_ms: 10.7,
+      input_min_period_ms: 2.67,
+      output_min_period_ms: 2.67,
+      bridge_fill_ms: 5.33,
+      driver_latency_ms: 5.33,
+      stream_latency_ms: 10.66,
+      raw_capture_ok: true,
       underruns: 0,
       overruns: 0,
       error: null,
@@ -142,11 +189,26 @@ export async function getStatus(): Promise<EngineStatus> {
         duck_db: 0,
         notches: mockNotches,
         spectrum,
-        algo_latency_ms: mockParams.rnnoise_enabled ? 10.0 : 0.25,
+        algo_latency_ms: Math.max(
+          0.25,
+          (mockParams.denoise_enabled ? 2.67 : 0) +
+            (mockParams.rnnoise_enabled ? 10.0 : 0) +
+            (mockParams.autotune_enabled ? 5.2 : 0)
+        ),
         measured_latency_ms: 14.2,
         probe_running: false,
         sample_rate: 48000,
         rnnoise_available: true,
+        pitch_voiced: mockParams.autotune_enabled,
+        detected_midi: mockParams.autotune_enabled ? detMidi : 0,
+        target_midi: mockParams.autotune_enabled ? 69 : 0,
+        key_detect_active: mockKeyDetect,
+        detected_key_root: mockKeyDetect ? 9 : null,
+        detected_key_minor: mockKeyDetect,
+        detected_key_confidence: mockKeyDetect ? 0.84 : 0,
+        denoise_learning: false,
+        denoise_has_profile: mockHasNoiseProfile,
+        denoise_learn_progress: mockHasNoiseProfile ? 1 : 0,
       },
     };
   }

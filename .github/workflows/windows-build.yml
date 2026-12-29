@@ -8,6 +8,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   test-dsp:
     runs-on: ubuntu-latest
@@ -48,12 +51,41 @@ jobs:
       - name: Build Tauri Windows installers (NSIS & MSI)
         run: npm run dist
 
-      - name: Upload Windows installers
+      - name: Prepare release folder and SHA256 checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item "src-tauri/target/release/bundle/nsis/*.exe" release-assets/
+          Copy-Item "src-tauri/target/release/bundle/msi/*.msi" release-assets/
+          Compress-Archive -Path "src-tauri/target/release/karastudio.exe", "README.md", "LICENSE" -DestinationPath "release-assets/KaraStudio-Windows-x64-portable.zip" -Force
+          Get-ChildItem release-assets -File | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          } | Out-File -Encoding ascii release-assets/SHA256SUMS.txt
+
+      - name: Upload Windows installers artifact
         uses: actions/upload-artifact@v4
         with:
           name: KaraStudio-Windows-x64
-          path: |
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/msi/*.msi
-            src-tauri/target/release/karastudio.exe
+          path: release-assets/*
           if-no-files-found: error
+
+      - name: Publish GitHub Release (on version tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $notes = @"
+          ## KaraStudio $tag (Windows 10/11 x64)
+
+          - **Khắc phục thanh kéo âm lượng:** Tự scale mượt theo kích thước cửa sổ (`height: 100vh`).
+          - **Lọc nhiễu điện & rè mic:** Nâng cấp bộ lọc ù 10 hài (50/60 Hz) + **Adaptive Spectral Denoiser (2.67 ms)** có nút **Học ồn nền (1.5s)** trừ nhiễu kể cả khi đang hát.
+          - **Tối ưu độ trễ WASAPI Shared:** Gỡ chế độ Exclusive Output (gây nhiễu & chặn YouTube), chặn nhồi buffer dư, sửa khởi tạo `ClockBridge` lệch tần số (44.1 / 48 kHz) và thêm bảng chẩn đoán độ trễ trong Cài đặt.
+          - **Auto-tune & Bắt tone:** YIN pitch detector + splice shifter độ trễ thấp + bắt tone qua WASAPI Loopback.
+
+          ### Lưu ý cảnh báo Windows SmartScreen ("Don't Run")
+          Bản miễn phí mã nguồn mở chưa mua chứng chỉ ký số thương mại nên lần mở đầu Windows có thể hiện màn hình xanh SmartScreen: bấm **More info → Run anyway** (chỉ cần 1 lần). Có thể đối chiếu file tải về bằng `SHA256SUMS.txt`.
+          "@
+          gh release create $tag release-assets/* --title "KaraStudio $tag" --notes "$notes" --latest

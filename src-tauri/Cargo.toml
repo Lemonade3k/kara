@@ -1,6 +1,6 @@
 [package]
 name = "karastudio"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "Low-latency Windows karaoke vocal console with echo, reverb, noise reduction, and anti-feedback"

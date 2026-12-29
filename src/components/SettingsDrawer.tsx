@@ -5,7 +5,6 @@ import {
   EngineParams,
   EngineStatus,
   InputMode,
-  OutputMode,
   StreamConfig,
 } from "../lib/types";
 
@@ -39,6 +38,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const selIn = devices.inputs.find((d) => d.id === config.input_device_id);
   const selOut = devices.outputs.find((d) => d.id === config.output_device_id);
   const hasBt = Boolean(selIn?.is_bluetooth_like || selOut?.is_bluetooth_like);
+  const srMismatch =
+    status.running && status.input_sample_rate !== status.output_sample_rate;
 
   const handleExport = () => {
     const blob = new Blob([JSON.stringify(params, null, 2)], {
@@ -71,7 +72,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     <div className="drawer-backdrop" onClick={onClose}>
       <aside className="drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
-          <h2>Cài đặt thiết bị & WASAPI</h2>
+          <h2>Cài đặt thiết bị &amp; WASAPI</h2>
           <button className="icon-btn" onClick={onClose} aria-label="Đóng">
             <X size={18} />
           </button>
@@ -82,6 +83,16 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             <AlertTriangle size={16} />
             <span>
               Thiết bị Bluetooth thường trễ 150–300 ms. Hãy cắm mic/loa qua lỗ 3.5mm hoặc USB-C có dây.
+            </span>
+          </div>
+        )}
+
+        {srMismatch && (
+          <div className="alert-warn">
+            <AlertTriangle size={16} />
+            <span>
+              Lệch tần số: Mic {status.input_sample_rate} Hz / Loa {status.output_sample_rate} Hz. Hãy đặt cả hai về{" "}
+              <b>48000 Hz</b> trong Sound Settings để giảm trễ.
             </span>
           </div>
         )}
@@ -123,6 +134,9 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               </option>
             ))}
           </select>
+          <p className="hint">
+            Đầu ra luôn chạy <b>WASAPI Shared Low-Latency (IAudioClient3)</b> để phát song song YouTube/Chrome và tránh nhiễu của Exclusive mode.
+          </p>
         </div>
 
         <div className="grid-2">
@@ -135,41 +149,44 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               }
             >
               <option value="shared_raw">Shared Raw (khuyên dùng)</option>
-              <option value="exclusive">Exclusive (siêu thấp trễ)</option>
+              <option value="exclusive">Exclusive (chỉ khóa mic)</option>
             </select>
           </div>
 
           <div className="field-group">
-            <label>Chế độ Loa</label>
+            <label>Kích thước bộ đệm (period)</label>
             <select
-              value={config.output_mode}
+              value={config.buffer_frames}
               onChange={(e) =>
-                onChangeConfig({ ...config, output_mode: e.target.value as OutputMode })
+                onChangeConfig({ ...config, buffer_frames: Number(e.target.value) })
               }
             >
-              <option value="shared_low_latency">IAudioClient3 (nghe chung YouTube)</option>
-              <option value="exclusive">Exclusive (khóa loa, trễ thấp nhất)</option>
+              <option value={128}>128f (~2.7 ms)</option>
+              <option value={256}>256f (~5.3 ms · chuẩn)</option>
+              <option value={480}>480f (~10 ms · ổn định)</option>
             </select>
           </div>
         </div>
 
-        <div className="field-group">
-          <label>Kích thước bộ đệm (period)</label>
-          <select
-            value={config.buffer_frames}
-            onChange={(e) =>
-              onChangeConfig({ ...config, buffer_frames: Number(e.target.value) })
-            }
-          >
-            <option value={128}>128 frames (~2.7 ms — dễ tạch nếu máy bận)</option>
-            <option value={256}>256 frames (~5.3 ms — cân bằng tốt nhất)</option>
-            <option value={480}>480 frames (~10 ms — ổn định tối đa)</option>
-          </select>
-          <p className="hint">
-            Đang chạy: <b>{status.active_input_mode}</b> → <b>{status.active_output_mode}</b> ·{" "}
-            {status.sample_rate} Hz · underrun: {status.underruns}
-          </p>
-        </div>
+        {status.running && (
+          <div className="diag-card">
+            <div className="diag-title">Chẩn đoán độ trễ thực tế</div>
+            <div className="diag-grid">
+              <span>Mic mode:</span>
+              <b>{status.active_input_mode}</b>
+              <span>Loa mode:</span>
+              <b>{status.active_output_mode}</b>
+              <span>Sample rate:</span>
+              <b>{status.input_sample_rate} / {status.output_sample_rate} Hz</b>
+              <span>Min period driver:</span>
+              <b>{status.input_min_period_ms.toFixed(1)} ms / {status.output_min_period_ms.toFixed(1)} ms</b>
+              <span>ClockBridge / Driver:</span>
+              <b>{status.bridge_fill_ms.toFixed(1)} ms / {status.driver_latency_ms.toFixed(1)} ms</b>
+              <span>Raw / Underrun:</span>
+              <b>{status.raw_capture_ok ? "RAW OK" : "No RAW"} · {status.underruns}u / {status.overruns}o</b>
+            </div>
+          </div>
+        )}
 
         <div className="divider" />
 

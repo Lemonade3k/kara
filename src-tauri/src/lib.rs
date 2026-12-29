@@ -74,6 +74,26 @@ fn clear_notches(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn learn_noise_profile(state: State<'_, AppState>) -> Result<(), String> {
+    let mut host = state
+        .host
+        .lock()
+        .map_err(|_| "Audio host lock error".to_string())?;
+    host.learn_noise_profile();
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_noise_profile(state: State<'_, AppState>) -> Result<(), String> {
+    let mut host = state
+        .host
+        .lock()
+        .map_err(|_| "Audio host lock error".to_string())?;
+    host.clear_noise_profile();
+    Ok(())
+}
+
+#[tauri::command]
 fn start_latency_probe(state: State<'_, AppState>) -> Result<(), String> {
     let host = state
         .host
@@ -81,6 +101,19 @@ fn start_latency_probe(state: State<'_, AppState>) -> Result<(), String> {
         .map_err(|_| "Audio host lock error".to_string())?;
     host.start_latency_probe();
     Ok(())
+}
+
+#[tauri::command]
+fn set_key_detect(
+    enabled: bool,
+    output_device_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut host = state
+        .host
+        .lock()
+        .map_err(|_| "Audio host lock error".to_string())?;
+    host.set_key_detect(enabled, output_device_id)
 }
 
 #[tauri::command]
@@ -110,7 +143,10 @@ pub fn run() {
             stop_engine,
             update_params,
             clear_notches,
+            learn_noise_profile,
+            clear_noise_profile,
             start_latency_probe,
+            set_key_detect,
             get_status,
         ])
         .run(tauri::generate_context!())

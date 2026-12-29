@@ -6,7 +6,6 @@ import {
   Settings,
   Power,
   ShieldAlert,
-  Sparkles,
   RotateCcw,
   Radio,
   Waves,
@@ -23,10 +22,13 @@ import {
   VocalPreset,
 } from "./lib/types";
 import {
+  clearNoiseProfile,
   clearNotches,
   getPresets,
   getStatus,
+  learnNoiseProfile,
   listAudioDevices,
+  setKeyDetect,
   startEngine,
   startLatencyProbe,
   stopEngine,
@@ -35,6 +37,7 @@ import {
 import { ChannelFader } from "./components/ChannelFader";
 import { SpectrumHowlGraph } from "./components/SpectrumHowlGraph";
 import { SettingsDrawer } from "./components/SettingsDrawer";
+import { AutotunePanel } from "./components/AutotunePanel";
 
 interface KnobRowProps {
   label: string;
@@ -112,12 +115,44 @@ export function App() {
       try {
         const next = await getStatus();
         setStatus(next);
+        const dt = next.telemetry;
+        if (
+          dt.key_detect_active &&
+          dt.detected_key_root !== null &&
+          dt.detected_key_confidence >= 0.52
+        ) {
+          const targetScale = dt.detected_key_minor ? "minor" : "major";
+          setParams((prev) => {
+            if (
+              !prev.autotune_follow_key ||
+              (prev.autotune_root === dt.detected_key_root &&
+                prev.autotune_scale === targetScale)
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              autotune_root: dt.detected_key_root!,
+              autotune_scale: targetScale,
+            };
+          });
+        }
       } catch {
         // ignore transient poll errors
       }
     }, ms);
     return () => window.clearInterval(timer);
   }, [status.running]);
+
+  const handleToggleKeyDetect = useCallback(async () => {
+    setUiError(null);
+    try {
+      await setKeyDetect(!status.telemetry.key_detect_active, config.output_device_id);
+      setStatus(await getStatus());
+    } catch (e) {
+      setUiError(String(e));
+    }
+  }, [status.telemetry.key_detect_active, config.output_device_id]);
 
   const patchParams = useCallback((patch: Partial<EngineParams>, custom = false) => {
     setParams((prev) => {
@@ -542,7 +577,51 @@ export function App() {
 
           <div className="subcard">
             <div className="toggle-row">
-              <span>Cổng nhiễu (Noise Gate mượt)</span>
+              <span>Lọc rè điện &amp; nhiễu nền (2.7 ms)</span>
+              <input
+                type="checkbox"
+                className="switch"
+                checked={params.denoise_enabled}
+                onChange={(e) => patchParams({ denoise_enabled: e.target.checked })}
+              />
+            </div>
+
+            <KnobRow
+              label="Mức khử nhiễu"
+              value={params.denoise_strength}
+              min={0}
+              max={1}
+              step={0.01}
+              display={`${Math.round(params.denoise_strength * 100)}%`}
+              onChange={(v) => patchParams({ denoise_strength: v })}
+            />
+
+            <div className="noise-profile-row">
+              <button
+                className={`mini-btn ${tel.denoise_learning ? "key-btn active" : ""}`}
+                onClick={() => learnNoiseProfile().catch(() => {})}
+                disabled={!status.running || tel.denoise_learning}
+                title="Giữ yên lặng ~1.5 giây để app học đúng tiếng rè/nhiễu nền của mic và trừ ra kể cả khi đang hát"
+              >
+                {tel.denoise_learning
+                  ? `Đang học (${Math.round(tel.denoise_learn_progress * 100)}%)`
+                  : "Học ồn nền (1.5s)"}
+              </button>
+              {tel.denoise_has_profile && (
+                <button
+                  className="mini-btn"
+                  onClick={() => clearNoiseProfile().catch(() => {})}
+                >
+                  Xóa mẫu
+                </button>
+              )}
+              <span className={`pill ${tel.denoise_has_profile ? "pill-ok" : "pill-muted"}`}>
+                {tel.denoise_has_profile ? "Đã học mẫu" : "Tự dò"}
+              </span>
+            </div>
+
+            <div className="toggle-row">
+              <span>Cổng nhiễu (Noise Gate)</span>
               <input
                 type="checkbox"
                 className="switch"
@@ -562,7 +641,7 @@ export function App() {
             />
 
             <div className="toggle-row">
-              <span>AI khử ồn nền (RNNoise · +10 ms)</span>
+              <span>AI RNNoise (+10 ms)</span>
               <input
                 type="checkbox"
                 className="switch"
@@ -573,7 +652,7 @@ export function App() {
             </div>
 
             <div className="hum-row">
-              <span>Lọc ù điện sạc laptop:</span>
+              <span>Lọc ù 10 hài:</span>
               <div className="seg">
                 {(["off", "hz50", "hz60"] as HumFilterMode[]).map((m) => (
                   <button
@@ -588,18 +667,12 @@ export function App() {
             </div>
           </div>
 
-          <div className="subcard autotune-teaser">
-            <div className="teaser-head">
-              <span>
-                <Sparkles size={13} className="inline-ico" /> Auto-tune &amp; Bắt tone nhạc
-              </span>
-              <span className="pill pill-muted">Giai đoạn 4</span>
-            </div>
-            <p>
-              Sẵn sàng tích hợp sau khi hoàn thiện tinh chỉnh chống hú &amp; độ trễ thực tế trên Windows
-              (dùng WASAPI Loopback + YIN/TD-PSOLA).
-            </p>
-          </div>
+          <AutotunePanel
+            params={params}
+            telemetry={tel}
+            onPatch={(patch) => patchParams(patch)}
+            onToggleKeyDetect={handleToggleKeyDetect}
+          />
         </section>
       </main>
 

@@ -1,6 +1,35 @@
 export type HumFilterMode = "off" | "hz50" | "hz60";
+export type AutotuneScale =
+  | "major"
+  | "minor"
+  | "pentatonic_major"
+  | "pentatonic_minor"
+  | "chromatic";
 export type InputMode = "shared_raw" | "exclusive";
-export type OutputMode = "shared_low_latency" | "exclusive";
+export type OutputMode = "shared_low_latency";
+
+export const NOTE_NAMES = [
+  "C",
+  "C#",
+  "D",
+  "D#",
+  "E",
+  "F",
+  "F#",
+  "G",
+  "G#",
+  "A",
+  "A#",
+  "B",
+] as const;
+
+export const SCALE_OPTIONS: { value: AutotuneScale; label: string }[] = [
+  { value: "major", label: "Trưởng" },
+  { value: "minor", label: "Thứ" },
+  { value: "pentatonic_major", label: "Ngũ cung trưởng" },
+  { value: "pentatonic_minor", label: "Ngũ cung thứ" },
+  { value: "chromatic", label: "Mọi nốt (Robot)" },
+];
 
 export interface EngineParams {
   mic_gain: number;
@@ -18,6 +47,8 @@ export interface EngineParams {
   gate_threshold_db: number;
   gate_floor_db: number;
   comp_amount: number;
+  denoise_enabled: boolean;
+  denoise_strength: number;
   rnnoise_enabled: boolean;
 
   afs_enabled: boolean;
@@ -35,6 +66,15 @@ export interface EngineParams {
   reverb_size: number;
   reverb_damp: number;
   reverb_predelay_ms: number;
+
+  autotune_enabled: boolean;
+  autotune_root: number;
+  autotune_scale: AutotuneScale;
+  autotune_amount: number;
+  autotune_retune_ms: number;
+  autotune_humanize: number;
+  autotune_keep_vibrato: number;
+  autotune_follow_key: boolean;
 }
 
 export interface VocalPreset {
@@ -79,6 +119,16 @@ export interface TelemetrySnapshot {
   probe_running: boolean;
   sample_rate: number;
   rnnoise_available: boolean;
+  pitch_voiced: boolean;
+  detected_midi: number;
+  target_midi: number;
+  key_detect_active: boolean;
+  detected_key_root: number | null;
+  detected_key_minor: boolean;
+  detected_key_confidence: number;
+  denoise_learning: boolean;
+  denoise_has_profile: boolean;
+  denoise_learn_progress: number;
 }
 
 export interface AudioDeviceInfo {
@@ -107,8 +157,15 @@ export interface EngineStatus {
   active_output_mode: string;
   input_period_frames: number;
   output_period_frames: number;
+  input_sample_rate: number;
+  output_sample_rate: number;
   sample_rate: number;
+  input_min_period_ms: number;
+  output_min_period_ms: number;
+  bridge_fill_ms: number;
+  driver_latency_ms: number;
   stream_latency_ms: number;
+  raw_capture_ok: boolean;
   underruns: number;
   overruns: number;
   error: string | null;
@@ -129,6 +186,8 @@ export const DEFAULT_PARAMS: EngineParams = {
   gate_threshold_db: -52,
   gate_floor_db: -24,
   comp_amount: 0.35,
+  denoise_enabled: true,
+  denoise_strength: 0.65,
   rnnoise_enabled: false,
   afs_enabled: true,
   afs_sensitivity: 0.55,
@@ -143,6 +202,14 @@ export const DEFAULT_PARAMS: EngineParams = {
   reverb_size: 0.62,
   reverb_damp: 0.42,
   reverb_predelay_ms: 24,
+  autotune_enabled: false,
+  autotune_root: 0,
+  autotune_scale: "major",
+  autotune_amount: 0.85,
+  autotune_retune_ms: 25,
+  autotune_humanize: 0.3,
+  autotune_keep_vibrato: 0.7,
+  autotune_follow_key: true,
 };
 
 export const FALLBACK_PRESETS: VocalPreset[] = [
@@ -239,8 +306,15 @@ export const DEFAULT_STATUS: EngineStatus = {
   active_output_mode: "stopped",
   input_period_frames: 0,
   output_period_frames: 0,
+  input_sample_rate: 48000,
+  output_sample_rate: 48000,
   sample_rate: 48000,
+  input_min_period_ms: 0,
+  output_min_period_ms: 0,
+  bridge_fill_ms: 0,
+  driver_latency_ms: 0,
   stream_latency_ms: 0,
+  raw_capture_ok: false,
   underruns: 0,
   overruns: 0,
   error: null,
@@ -256,10 +330,20 @@ export const DEFAULT_STATUS: EngineStatus = {
     duck_db: 0,
     notches: [],
     spectrum: new Array(64).fill(-90),
-    algo_latency_ms: 0.25,
+    algo_latency_ms: 2.67,
     measured_latency_ms: null,
     probe_running: false,
     sample_rate: 48000,
     rnnoise_available: true,
+    pitch_voiced: false,
+    detected_midi: 0,
+    target_midi: 0,
+    key_detect_active: false,
+    detected_key_root: null,
+    detected_key_minor: false,
+    detected_key_confidence: 0,
+    denoise_learning: false,
+    denoise_has_profile: false,
+    denoise_learn_progress: 0,
   },
 };

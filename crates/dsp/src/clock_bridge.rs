@@ -8,10 +8,12 @@ pub struct ClockBridge {
     write_pos: usize,
     target_fill: f64,
     max_fill: f64,
+    base_ratio: f64,
     rate: f64,
     pub underruns: u64,
     pub overruns: u64,
     primed: bool,
+    seen_audio: bool,
     extra_reserve_bumps: u32,
     reserve_step: f64,
 }
@@ -28,16 +30,31 @@ impl ClockBridge {
             write_pos: 0,
             target_fill: target,
             max_fill,
+            base_ratio: 1.0,
             rate: 1.0,
             underruns: 0,
             overruns: 0,
             primed: false,
+            seen_audio: false,
             extra_reserve_bumps: 0,
             reserve_step: reserve_step_frames.max(32) as f64,
         }
     }
 
+    /// Set nominal sample-rate ratio `capture_sr / render_sr` (e.g. 44100/48000 for mismatched USB-C & 3.5mm devices).
+    pub fn set_sample_rates(&mut self, capture_sr: u32, render_sr: u32) {
+        if capture_sr > 0 && render_sr > 0 {
+            let r = (capture_sr as f64 / render_sr as f64).clamp(0.25, 4.0);
+            self.base_ratio = r;
+            self.rate = r;
+        }
+    }
+
     pub fn push(&mut self, samples: &[f32]) {
+        if samples.is_empty() {
+            return;
+        }
+        self.seen_audio = true;
         for &s in samples {
             self.buf[self.write_pos & self.mask] = s;
             self.write_pos = self.write_pos.wrapping_add(1);
@@ -60,21 +77,29 @@ impl ClockBridge {
             return;
         }
 
+        let need = (out.len() as f64) * self.base_ratio + 4.0;
         let avail = self.available();
-        if avail < out.len() as f64 + 4.0 {
+        if avail < need {
             out.fill(0.0);
-            self.underruns += 1;
-            self.primed = false;
-            if self.extra_reserve_bumps < 2 {
-                self.target_fill = (self.target_fill + self.reserve_step).min(self.max_fill);
-                self.extra_reserve_bumps += 1;
+            if self.seen_audio {
+                self.underruns += 1;
+                if self.extra_reserve_bumps < 2 {
+                    self.target_fill = (self.target_fill + self.reserve_step).min(self.max_fill);
+                    self.extra_reserve_bumps += 1;
+                }
             }
+            self.primed = false;
             return;
         }
 
-        // Gentle proportional rate adjustment (±0.35% max) keeps fill near target without audible pitch shift
+        // Gentle proportional rate adjustment (±0.35% around base_ratio) with deadband to avoid wobble
         let err = avail - self.target_fill;
-        let target_rate = (1.0 + err * 0.000_012).clamp(0.9965, 1.0035);
+        let corr = if err.abs() < 48.0 {
+            1.0
+        } else {
+            (1.0 + err * 0.000_012).clamp(0.9965, 1.0035)
+        };
+        let target_rate = self.base_ratio * corr;
         self.rate += (target_rate - self.rate) * 0.02;
 
         let mask = self.mask;
@@ -103,8 +128,9 @@ impl ClockBridge {
         self.buf.fill(0.0);
         self.read_pos = 0.0;
         self.write_pos = 0;
-        self.rate = 1.0;
+        self.rate = self.base_ratio;
         self.primed = false;
+        self.seen_audio = false;
     }
 }
 
