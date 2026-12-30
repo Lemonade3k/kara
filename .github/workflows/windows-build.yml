@@ -58,10 +58,16 @@ jobs:
           Copy-Item "src-tauri/target/release/bundle/nsis/*.exe" release-assets/
           Copy-Item "src-tauri/target/release/bundle/msi/*.msi" release-assets/
           Compress-Archive -Path "src-tauri/target/release/karastudio.exe", "README.md", "LICENSE" -DestinationPath "release-assets/KaraStudio-Windows-x64-portable.zip" -Force
-          Get-ChildItem release-assets -File | ForEach-Object {
-            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            "$h  $($_.Name)"
-          } | Out-File -Encoding ascii release-assets/SHA256SUMS.txt
+          $files = Get-ChildItem -Path release-assets -File |
+            Where-Object { $_.Name -ne "SHA256SUMS.txt" } |
+            Sort-Object Name
+
+          $hashLines = foreach ($file in $files) {
+             $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+
+          $hashLines | Set-Content -LiteralPath "release-assets/SHA256SUMS.txt" -Encoding ascii
 
       - name: Upload Windows installers artifact
         uses: actions/upload-artifact@v4
